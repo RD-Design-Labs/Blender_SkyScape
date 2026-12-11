@@ -133,3 +133,15 @@ assertion green (the flip merely eats all the frames), so the test also bounds f
 at any sane frame count: no pacing can avoid that, and the test uses the 0.23 deg case. The mapping is a table
 (120 s cells, up to 20,000) cached per span and place by `lru_cache`, then bisected: about 10 ms to build, microseconds per frame.
 `simulated_seconds_at_frame` is linear in the frame for every pacing so cloud drift never stutters.
+
+## [ownership] Create/remove: tag decides, restore through ID pointers (2026-12-11)
+Blender 5.1: `bpy.data.worlds.new` already has a node tree (`World.use_nodes` is deprecated, removal in 6.0: do not set it);
+`Sun` light defaults to 10 W/m2 and 0.53 deg (`angle` 0.00918 rad). A custom property can hold an ID pointer
+(`scene["x"] = world`) and it counts as a user, so the user's previous World/Background Set stays alive while the sky is
+attached and can be restored exactly; deleting the property releases it. Removal never matches names: a test object called
+`SkyScape_mine` (prefix, no tag) must survive, and a prefix-only `remove_sky` turns 9 tests red. Every owned datablock also
+carries `skyscape_for_scene` (the user's scene name) so two scenes can each have a sky and a deleted-sun orphan light is swept;
+the Sky scene is found structurally (`background_set`) so a renamed scene still works. Edge rules: a user object placed in
+the Sky scene or tagged collection keeps its container alive (nothing user-made is deleted); if the window is showing the Sky
+scene, removal first switches it back to the user's scene. In the tests an ID is not iterable: use `.keys()`.
+Modes cannot be switched in place: `create_sky` refuses with "remove it before switching".
