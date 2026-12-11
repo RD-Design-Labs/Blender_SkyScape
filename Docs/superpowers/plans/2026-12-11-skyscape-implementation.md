@@ -298,10 +298,10 @@ Mapping (S5.5): clear/few gives thin cirrus plus small cumulus; scattered/broken
 
 **Interfaces:** Consumes Tasks 12, 15. Produces `build_clouds(world, layers: tuple[CloudLayer, ...], quality: Quality) -> None` and `update_clouds_time(world, simulated_seconds: float, sun_direction) -> None`. `Quality = Literal["draft", "standard", "high"]`. Each layer is a node group: a domain-warped, 4D-evolving noise density field (wind offset from `simulated_seconds * wind_speed_ms`, kind-specific shaping per S5.5), lit by sampling the field toward the sun (self-shadow, silver edge, dark base, powder darkening), with sample counts per tier (draft 1 toward-sun sample, standard 3, high 6+). The same density node group is reused by the shadow plane in Task 17.
 
-- [ ] **Step 1: Tests.** `test_each_kind_builds_a_layer_group`; `test_quality_tiers_change_sample_count_only` (topology constant, tier parameter differs); `test_time_advance_moves_the_pattern` (two renders at t and t+3600 s differ; render at t and t+0 are identical); `test_wind_direction_moves_pattern_the_right_way` (a bright blob's centroid shifts along the wind vector); `test_coverage_zero_is_clear_sky` (renders identical to no cloud layer within 1%); `test_density_group_is_shared_with_shadow_plane` (one node group datablock, two users).
-- [ ] **Step 2:** Run, expect FAIL; implement; run, expect PASS; negative control: zero the wind offset and confirm the movement tests go red.
-- [ ] **Step 3:** Render the Sky Condition sweep (0, 0.25, 0.5, 0.75, 1.0) at one seed in Draft and Standard; read the PNGs and compare each band with a real cloud-atlas reference; record findings.
-- [ ] **Step 4:** Commit `feat: procedural cloud layers with lit-form shading`.
+- [x] **Step 1: Tests.** `test_each_kind_builds_a_layer_group`; `test_quality_tiers_change_sample_count_only` (topology constant, tier parameter differs); `test_time_advance_moves_the_pattern` (two renders at t and t+3600 s differ; render at t and t+0 are identical); `test_wind_direction_moves_pattern_the_right_way` (a bright blob's centroid shifts along the wind vector); `test_coverage_zero_is_clear_sky` (renders identical to no cloud layer within 1%); `test_density_group_is_shared_with_shadow_plane` (one node group datablock, two users).
+- [x] **Step 2:** Run, expect FAIL; implement; run, expect PASS; negative control: zero the wind offset and confirm the movement tests go red.
+- [x] **Step 3:** Render the Sky Condition sweep (0, 0.25, 0.5, 0.75, 1.0) at one seed in Draft and Standard; read the PNGs and compare each band with a real cloud-atlas reference; record findings.
+- [x] **Step 4:** Commit `feat: procedural cloud layers with lit-form shading`.
 
 ---
 

@@ -259,3 +259,10 @@ def remove_sky(context: "bpy.types.Context") -> None:
     for world in _owned_for(list(bpy.data.worlds), user):
         if user.world != world:
             bpy.data.worlds.remove(world)
+
+    # 5. With no owned world left anywhere, the shader node groups and baked or bundled images are unused: drop them too.
+    if not any(is_owned(w) for w in bpy.data.worlds):
+        for group in [g for g in bpy.data.node_groups if is_owned(g)]:
+            bpy.data.node_groups.remove(group)
+        for image in [i for i in bpy.data.images if is_owned(i)]:
+            bpy.data.images.remove(image)

@@ -169,3 +169,14 @@ lat = asin(normal . up), with up = celestial north projected onto the disc and r
 Libration is ignored (the near side is centred), but the tilt follows the sky, so a moon in the east is rotated like the real one.
 `test_moon_texture_shows_the_near_side_with_north_up` correlates the render with an orthographic view computed from the map pixels;
 flipping either texture axis drops it from above 0.8 to 0.18 and 0.56.
+
+## [clouds] Procedural cloud sheets in a world shader (2026-12-11)
+A cloud layer is a flat sheet: `P = direction * altitude / direction.z`, so cloud size follows perspective and the horizon needs a fade
+(smoothstep on direction.z, 0.02 to 0.15). Noise 4D `Fac` is only about 0.5 +- 0.1, so a coverage threshold on it alone gives faint, patchy cloud: stretch
+it (x2.2) first, then threshold with slope -0.7 per unit coverage, and ramp the threshold down over 0.8-1.0 for overcast. Coverage 0 needs an explicit
+guard (`clamp(coverage*20)`) or the noise still lets some density through. Cloud brightness must be in the Nishita node's scale (zenith about 2 per channel):
+constant ambient colours came out far darker than the sky, so shaded cloud now multiplies the Atmosphere colour by a tint and the sun-lit part adds
+`SUN_GAIN` x beam. Tier switches must be values, not nodes: six toward-sun samples always exist and `Sun Samples` (1/3/6) weights them. In tests, isolate
+clouds by subtracting a clear-sky render before cross-correlating, or the sky gradient dominates the correlation peak. Cycles at 960x540x32 samples
+takes about 1 minute per standard frame (7 noise-4D evaluations per layer).
+`remove_sky` now drops owned node groups and images once no owned world is left.

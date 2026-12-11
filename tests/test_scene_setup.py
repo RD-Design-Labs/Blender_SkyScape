@@ -239,6 +239,22 @@ def test_remove_leaves_no_orphan_datablocks(user_file):
     assert owned_datablocks() == []
 
 
+def test_remove_also_drops_the_shader_node_groups_and_images_the_world_used(user_file):
+    from skyscape.sky.cloud_nodes import build_clouds
+    from skyscape.sky.cloudmodel import build_sky_state
+    from skyscape.sky.world_nodes import build_world
+
+    handle = create_sky(bpy.context)
+    state = build_sky_state(0.5, 3)
+    build_world(handle.world, state, "draft")
+    build_clouds(handle.world, state.layers, "draft")
+    assert any(g.get(OWNED_PROP) for g in bpy.data.node_groups)
+    assert any(i.get(OWNED_PROP) for i in bpy.data.images)
+    remove_sky(bpy.context)
+    assert not [g for g in bpy.data.node_groups if g.get(OWNED_PROP)]
+    assert not [i for i in bpy.data.images if i.get(OWNED_PROP)]
+
+
 def test_create_twice_reuses_not_duplicates(user_file):
     first = create_sky(bpy.context)
     after_first = counts()
