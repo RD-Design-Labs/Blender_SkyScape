@@ -70,3 +70,20 @@ Orientation of `skyscape/data/milkyway.jpg`: RA 0 h is the middle column and RA 
 at x = 790 of 1024, 0.35 deg per pixel); that is exactly Blender's Environment Texture convention, so no flip is needed.
 `test_milky_way_map_has_its_core_where_the_galactic_centre_is` pins it. The map is low resolution (1024x512): at a 90 deg field
 (960 px) it is visibly soft, though the dust lanes read. Upscaling would not add detail; a larger Milky Way-only texture is a later swap.
+
+## Visual checks: Task 16 clouds (2026-12-11)
+
+`scripts/render_cloud_sweep.py` (Cycles, 32 samples, AgX, sun 45 deg, seed 5, 80 deg field looking away from the sun, 30 min of simulated
+drift). PNGs in `Docs/renders/task16/` (standard quality; one draft frame). **Looked at by Claude only; visual sign-off is the owner's.**
+
+| Sky Condition | Layers (seed 5) | Reads as |
+|---|---|---|
+| 0.00 | none | clear gradient |
+| 0.25 | a few wisps and tiny cumulus near the horizon | "few": nearly invisible against a near-white horizon |
+| 0.50 | faint high cloud plus small cumulus | scattered, but low contrast |
+| 0.75 | broken cumulus/stratocumulus | the best frame: lit tops, grey bases, ragged edges, perspective squash toward the horizon; reads as real broken cloud |
+| 1.00 | overcast deck | an even soft grey-white veil with little structure; correct but plain (no cloud-atlas stratus texture yet) |
+
+Findings: the sky is bright and pale at this exposure (AgX at 0, same as Task 15), so thin cloud has little contrast: exposure is
+Task 17's light-strength job. Cumulus edges are soft because the toward-sun samples are few; High tier has six.
+No real cloud-atlas photo was compared (none bundled); the broken-cloud frame matches the look of a fair-weather stratocumulus field.
