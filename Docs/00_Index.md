@@ -3,7 +3,7 @@
 ## Active threads
 | Thread | Doc | Status |
 |--------|-----|--------|
-| v1 implementation | `superpowers/plans/2026-12-11-skyscape-implementation.md` | Tasks 0-4 done (Background Set works; time/coords; sun position; solar events), Task 5 (time zones and DST) next |
+| v1 implementation | `superpowers/plans/2026-12-11-skyscape-implementation.md` | Tasks 0-5 done (Background Set works; time/coords; sun position; solar events; time zones and DST), Task 6 (moon) next |
 
 ## Documents
 | File | What it is |
@@ -20,9 +20,12 @@ skyscape/                 the extension (zip root for Blender Extensions)
   __init__.py             register/unregister only
   astro/                  pure-Python astronomy: timeutil.py (JD, delta T, sidereal), coords.py, sun.py (apparent sun, refraction),
                           solartime.py (equation of time, solar time), events.py (dawn to dusk, polar status)
+  geo/                    tz.py (bundled IANA zones, DST resolution, offset labels)
+  data/zoneinfo/          compiled IANA zone files (VERSION inside), built by scripts/bundle_zoneinfo.py
   blender_manifest.toml   extension metadata and permissions
 tests/                    one test file per skyscape/ module, flat
 scripts/make_astro_reference.py  dev-only reference generator (PyEphem) for tests/data/*.json
+scripts/bundle_zoneinfo.py        dev-only: copies tzdata zone files into skyscape/data/zoneinfo/
 run_tests.py              runs pytest inside Blender
 run_tests_local.ps1       Windows wrapper that supplies the mandatory Blender flags
 ```
