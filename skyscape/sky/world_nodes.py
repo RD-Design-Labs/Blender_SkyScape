@@ -117,6 +117,9 @@ def update_world_time(
         node = _n(world, name)
         for axis, value in zip("XYZ", vec, strict=True):
             node.inputs[axis].default_value = value
+    pole = _n(world, "Celestial Pole")  # celestial north in world axes: orients the moon map
+    for axis, value in zip("XYZ", (sky_rotation[0][2], sky_rotation[1][2], sky_rotation[2][2]), strict=True):
+        pole.inputs[axis].default_value = value
     for j, axis in enumerate("XYZ"):  # celestial component j = sum over i of R[i][j] * world[i]: the matrix columns
         _n(world, f"Celestial {axis}").inputs[1].default_value = tuple(sky_rotation[i][j] for i in range(3))
     for name in PLANET_COLORS:

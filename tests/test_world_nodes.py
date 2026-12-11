@@ -221,3 +221,45 @@ def test_moon_disc_shows_its_phase(world):
     new = _moon_light(world, _dir(20.0, -3.0), _dir(20.0, 3.5))
     assert full > 0.02
     assert full > 20.0 * max(new, 1e-5)
+
+
+def test_moon_texture_shows_the_near_side_with_north_up(world):
+    """Full moon, camera up = lunar north: the render matches the map seen orthographically (north up, Crisium on the right).
+
+    The expected disc is computed from the map pixels directly (lon = atan2(x, z), lat = asin(y)), independent of the nodes;
+    a mirrored or flipped map correlates poorly.
+    """
+    build_world(world, STATE, "standard")
+    sun = _dir(180.0, -45.0)
+    moon = _dir(0.0, 45.0)
+    update_world_time(world, sun, moon, IDENTITY, {})  # identity rotation: celestial north is world +Z (up)
+    px, size = _render_scene(world, moon, "CYCLES", lens=3200.0, samples=16)
+    render = px.reshape(size, size, 4)[:, :, :3].sum(axis=2)[::-1]  # row 0 at the top now
+    mp = _pixels(_node(world, "Moon Texture").image)[:, :, :3].sum(axis=2)
+    mh, mw = mp.shape
+    half_fov = math.atan(18.0 / 3200.0)
+    sin_r = math.sin(math.radians(0.2666))
+    got, want = [], []
+    for row in range(size):
+        for col in range(size):
+            x = (col + 0.5) / size * 2.0 - 1.0
+            y = 1.0 - (row + 0.5) / size * 2.0
+            dx, dy = x * math.tan(half_fov) / sin_r, y * math.tan(half_fov) / sin_r  # disc radii
+            r2 = dx * dx + dy * dy
+            if r2 > 0.7**2:
+                continue
+            lon = math.atan2(dx, math.sqrt(1.0 - r2))
+            lat = math.asin(dy)
+            mx = min(mw - 1, int((0.5 + lon / (2 * math.pi)) * mw))
+            my = min(mh - 1, int((0.5 + lat / math.pi) * mh))
+            got.append(render[row, col])
+            want.append(mp[my, mx])
+    assert len(got) > 150
+    assert np.corrcoef(got, want)[0, 1] > 0.8
+
+
+def test_moon_texture_is_the_bundled_map(world):
+    build_world(world, STATE, "standard")
+    image = _node(world, "Moon Texture").image
+    assert image.size[0] == 1024
+    assert image.get(OWNED_PROP)
