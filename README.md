@@ -12,7 +12,10 @@ and the light follows the sun, with no keyframing.
 - Design: [Docs/superpowers/specs/2026-12-11-skyscape-design.md](Docs/superpowers/specs/2026-12-11-skyscape-design.md)
 
 ## Data sources and credits
-*(Filled in as data is bundled: city database, map provider.)*
+*(Filled in as data is bundled: map provider.)*
+
+- **Cities:** [GeoNames](https://www.geonames.org/) (`cities15000`, `admin1CodesASCII`), licensed CC BY 4.0: cities of at
+  least 100,000 people plus national capitals, in `skyscape/data/cities.csv.gz`, built by `scripts/build_city_db.py`.
 
 - **Stars:** Yale Bright Star Catalogue, 5th revised edition (Hoffleit and Warren, 1991; CDS catalogue V/50), public
   domain, 9,096 stars with J2000 position, V magnitude and B-V. Fetched as `bsc5.dat` from the Harvard CfA
