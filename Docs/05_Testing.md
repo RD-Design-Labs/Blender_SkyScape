@@ -51,3 +51,22 @@ Blender profile, so ask before doing it.
 ## Conventions for writing tests
 See `CLAUDE.md` § Tests. Short version: one file per module, negative-control every new check, reference data from
 independent sources with provenance in `tests/data/`, and render-and-look for anything visual.
+
+## Visual checks: Task 15 world shader (2026-12-11)
+
+Rendered with `scripts/render_world_frames.py` (the blender command is in its docstring) (Cycles, 48 samples, AgX, standard quality, Seattle 47.61 N 122.33 W, no ground
+so the black band is Nishita's ground). PNGs are in `Docs/renders/task15/`. **Looked at by Claude only; visual sign-off is the owner's.**
+
+| Frame | Local time | What it shows | Reads as |
+|-------|------------|---------------|----------|
+| `day.png` | 21 Jun 12:00 PDT, sun 62 deg | view south, 25 deg up | a pale, hazy blue gradient to a white horizon: plausible for AgX at exposure 0, a touch washed out (exposure belongs with Task 17's light strength) |
+| `golden.png` | 21 Jun 20:40, sun 3.7 deg | view north-west, 12 deg up | warm orange-white glow at the horizon fading to grey-blue overhead, no stars: right for golden hour |
+| `blue.png` | 21 Jun 21:55, sun -6.4 deg | view north-west | deep blue gradient with a mauve band at the horizon, a handful of bright stars and planets: right for the start of civil dusk |
+| `night_milkyway.png` | 16 Aug 00:30, sun -28 deg | view south, 40 deg up, 90 deg fov | black sky, a few hundred stars, the Milky Way as a brown dust-laned band entering at the right (Sagittarius/Scutum side) |
+| `night_moon.png` | 28 Aug 22:30, full moon 22 deg up | camera aimed at the moon | the moon at dead centre of the frame (direction pipeline correct), stars and one planet |
+| `moon_crescent_zoom.png` | 18 Aug 20:15, 41% lit | 2.5 deg field | waxing crescent, bright limb on the sun side (right, sun in the west), daytime-twilight sky behind it |
+
+Orientation of `skyscape/data/milkyway.jpg`: RA 0 h is the middle column and RA increases to the LEFT (the galactic centre bulge is
+at x = 790 of 1024, 0.35 deg per pixel); that is exactly Blender's Environment Texture convention, so no flip is needed.
+`test_milky_way_map_has_its_core_where_the_galactic_centre_is` pins it. The map is low resolution (1024x512): at a 90 deg field
+(960 px) it is visibly soft, though the dust lanes read. Upscaling would not add detail; a larger Milky Way-only texture is a later swap.

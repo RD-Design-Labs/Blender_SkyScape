@@ -3,14 +3,14 @@
 ## Active threads
 | Thread | Doc | Status |
 |--------|-----|--------|
-| v1 implementation | `superpowers/plans/2026-12-11-skyscape-implementation.md` | Tasks 0-14 done (Background Set works; time/coords; sun position; solar events; time zones and DST; moon; planets; stars, sky rotation, Milky Way; offline cities; online lookup, coordinate paste; sun light model; sky condition; timeline; sky scene create/remove), Task 15 (world shader: atmosphere and night sky) next |
+| v1 implementation | `superpowers/plans/2026-12-11-skyscape-implementation.md` | Tasks 0-15 done (Background Set works; time/coords; sun position; solar events; time zones and DST; moon; planets; stars, sky rotation, Milky Way; offline cities; online lookup, coordinate paste; sun light model; sky condition; timeline; sky scene create/remove; world shader: Nishita atmosphere, stars, Milky Way, moon with phase, planets), Task 16 (cloud shader) next |
 
 ## Documents
 | File | What it is |
 |------|------------|
 | `superpowers/specs/2026-12-11-skyscape-design.md` | Approved v1 design: goals, non-goals, anti-goals, decisions |
 | `superpowers/plans/2026-12-11-skyscape-implementation.md` | Task-by-task implementation plan |
-| `05_Testing.md` | How to run the tests, and why the flags matter |
+| `05_Testing.md` | How to run the tests, why the flags matter, and visual-check records (renders in `renders/task15/`) |
 | `04_LessonsLearned.md` | Tagged Blender surprises. grep by symptom or `[tag]` |
 | `Ideas/`, `ToDo/`, `Done/` | Idea conveyor (see the `idea` skill) |
 
@@ -28,6 +28,8 @@ skyscape/                 the extension (zip root for Blender Extensions)
   geo/                    tz.py (bundled IANA zones, DST resolution, offset labels), cities.py (offline GeoNames search, nearest),
                           online.py (optional Open-Meteo lookup, OnlineError), coords_text.py (paste parser)
   sky/                    scene_setup.py (bpy: create_sky, remove_sky, find_owned; tag-based ownership), lighting.py (air mass, spectral-band sun irradiance, CCT, kelvin_to_rgb, softness, diffuse share), pure Python
+                          world_nodes.py (bpy: build_world, update_world_time: Nishita atmosphere + night mix), night_nodes.py (bpy: star map bake, Milky Way, moon, planets),
+                          night_math.py (night factor, star brightness and colour, pure), nodebuilder.py (tagged node helper)
                           cloudmodel.py (Sky Condition to layers, seeded, locks, effective_cloud_cover), pure Python
   data/zoneinfo/          compiled IANA zone files (VERSION inside), built by scripts/bundle_zoneinfo.py
   data/cities.csv.gz      6,369 GeoNames cities (100k+ people and capitals), built by scripts/build_city_db.py
@@ -37,6 +39,7 @@ skyscape/                 the extension (zip root for Blender Extensions)
 tests/                    one test file per skyscape/ module, flat
 scripts/make_astro_reference.py  dev-only reference generator (PyEphem) for tests/data/*.json
 scripts/bundle_zoneinfo.py        dev-only: copies tzdata zone files into skyscape/data/zoneinfo/
+scripts/render_world_frames.py   dev-only: renders the day/golden/blue/night review frames
 run_tests.py              runs pytest inside Blender
 run_tests_local.ps1       Windows wrapper that supplies the mandatory Blender flags
 ```

@@ -145,3 +145,19 @@ the Sky scene is found structurally (`background_set`) so a renamed scene still 
 the Sky scene or tagged collection keeps its container alive (nothing user-made is deleted); if the window is showing the Sky
 scene, removal first switches it back to the user's scene. In the tests an ID is not iterable: use `.keys()`.
 Modes cannot be switched in place: `create_sky` refuses with "remove it before switching".
+
+## [world-shader] Nishita sky node, images and renders in headless Blender 5.1 (2026-12-11)
+- The Nishita types (`SINGLE_SCATTERING`, `MULTIPLE_SCATTERING`) have **no usable Vector input** (`inputs["Vector"]` raises KeyError after
+  the type is set) and the node's `sun_direction` property stays (0,0,1) for them. Measured by rendering: `sun_rotation = atan2(x, y)` of the
+  sun direction (0 puts the sun on +Y, 90 degrees on +X), `sun_elevation = asin(z)`. `test_nishita_sun_sits_in_the_requested_direction` renders it.
+- Generated float images: **set `colorspace_settings.name` before `pixels.foreach_set`**; changing it afterwards regenerates (blanks) the image.
+  `list(image.pixels)` and `image.pixels[0::4]` are unreliable in 5.1 (empty / TypeError): use `foreach_get` into a numpy array.
+- A world's Generated texture coordinate is the unit view direction; Environment Texture fed `(cos dec cos ra, cos dec sin ra, sin dec)` gives
+  u = 0.5 - ra/360, so a celestial equirect map has RA 0 in the middle and RA increasing to the LEFT. `milkyway.jpg` already follows that.
+- A new output node made with `nodes.new` is not active: set `is_active_output = True` or the world renders black. In scratch renders remember the
+  default scene's Cube sits at the origin around the camera (black frames).
+- Stars: 9,096 Gaussian blobs baked with numpy into a 4096x2048 float map take well under a second, 134 MB in RAM (draft 2048 wide). Real star
+  magnitudes (2.5x per magnitude) with a low floor look right; a compressed ratio made 6th-magnitude stars as loud as the Milky Way and
+  ruined it. A plain smoothstep night factor showed stars at golden hour (sun +4 deg): the factor is cubed.
+- Test wins: Cycles at 32x32 and 8 samples takes about a second, and EEVEE (`BLENDER_EEVEE`) renders a world headless. The "moon shows its phase" test
+  measures the light the moon ADDS (render with it minus render with it hidden), because aiming at a below-horizon new moon proves nothing.
