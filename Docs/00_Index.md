@@ -3,7 +3,7 @@
 ## Active threads
 | Thread | Doc | Status |
 |--------|-----|--------|
-| v1 implementation | `superpowers/plans/2026-12-11-skyscape-implementation.md` | Tasks 0-2 done (Background Set works, Sky scene stays default; time/coords utilities), Task 3 (sun position) next |
+| v1 implementation | `superpowers/plans/2026-12-11-skyscape-implementation.md` | Tasks 0-3 done (Background Set works; time/coords; sun position), Task 4 (solar events) next |
 
 ## Documents
 | File | What it is |
@@ -18,9 +18,10 @@
 ```
 skyscape/                 the extension (zip root for Blender Extensions)
   __init__.py             register/unregister only
-  astro/                  pure-Python astronomy: timeutil.py (JD, delta T, sidereal), coords.py
+  astro/                  pure-Python astronomy: timeutil.py (JD, delta T, sidereal), coords.py, sun.py (apparent sun, refraction)
   blender_manifest.toml   extension metadata and permissions
 tests/                    one test file per skyscape/ module, flat
+scripts/make_astro_reference.py  dev-only reference generator (PyEphem) for tests/data/*.json
 run_tests.py              runs pytest inside Blender
 run_tests_local.ps1       Windows wrapper that supplies the mandatory Blender flags
 ```

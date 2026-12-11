@@ -107,11 +107,11 @@ Decides S5.2's default. Throwaway, labelled as such; keep only the recorded resu
 
 **Interfaces:** Consumes Task 2. Produces `SunPosition` dataclass `(azimuth_deg, elevation_deg, declination_deg, right_ascension_deg, distance_au)` and `sun_position(jd_ut: float, lat_deg: float, lon_deg: float, refraction: bool = True) -> SunPosition`.
 
-- [ ] **Step 1:** `make_astro_reference.py` (dev-only, needs `pip install skyfield`; not imported by the package) generates `tests/data/sun_reference.json`: for 6 places (Seattle, Quito, Sydney, Reykjavik, Longyearbyen, Auckland) x 8 UTC instants spread across a year, the geometric (no refraction) azimuth/elevation/declination from skyfield. File header records tool version and date.
-- [ ] **Step 2: Tests.** `test_matches_skyfield_within_0_02_deg` over every reference row for az, el, dec. `test_declination_at_solstice` is 23.44 +/-0.02 on 2026-06-21. `test_refraction_raises_horizon_sun`: with `refraction=True` elevation at geometric 0° is about +0.57° (+/-0.1).
-- [ ] **Step 3:** Run, expect FAIL. Implement `sun_position` (Meeus ch. 25 low-precision with nutation and aberration, apparent place) and generate the reference JSON.
-- [ ] **Step 4:** Run, expect PASS. Negative control: drop the aberration term and confirm the tolerance test goes red.
-- [ ] **Step 5:** Commit `feat: sun position validated against skyfield`.
+- [x] **Step 1:** `make_astro_reference.py` (dev-only, needs `pip install skyfield`; not imported by the package) generates `tests/data/sun_reference.json`: for 6 places (Seattle, Quito, Sydney, Reykjavik, Longyearbyen, Auckland) x 8 UTC instants spread across a year, the geometric (no refraction) azimuth/elevation/declination from skyfield. File header records tool version and date.
+- [x] **Step 2: Tests.** `test_matches_skyfield_within_0_02_deg` over every reference row for az, el, dec. `test_declination_at_solstice` is 23.44 +/-0.02 on 2026-06-21. `test_refraction_raises_horizon_sun`: with `refraction=True` elevation at geometric 0° is about +0.57° (+/-0.1).
+- [x] **Step 3:** Run, expect FAIL. Implement `sun_position` (Meeus ch. 25 low-precision with nutation and aberration, apparent place) and generate the reference JSON.
+- [x] **Step 4:** Run, expect PASS. Negative control: drop the aberration term and confirm the tolerance test goes red.
+- [x] **Step 5:** Commit `feat: sun position validated against skyfield`.
 
 ---
 

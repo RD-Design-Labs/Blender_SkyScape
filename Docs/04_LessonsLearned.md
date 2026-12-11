@@ -3,6 +3,17 @@
 Tagged entries for Blender and tooling surprises. grep by symptom or `[tag]`. Newest first.
 Format: `## [tag] Short title (YYYY-MM-DD)` then what happened, why, and what to do instead.
 
+## [astro-reference] Meeus low-accuracy sun vs PyEphem: what the tolerances mean (2026-12-11)
+Reference data is PyEphem 4.2.1 (`scripts/make_astro_reference.py`; skyfield was dropped because it needs a ~17 MB JPL
+ephemeris download). Measured worst error of `sun_position` over 66 rows (6 places x 11 instants, incl. 2011, 2020, 2029
+where nutation peaks): elevation 0.0069 deg, declination 0.0025, right ascension 0.0075, azimuth 0.0106 (below 60 deg
+elevation), distance 8e-5 AU. Cause: Meeus ch. 25 omits planetary perturbations (about 0.01 deg by design). Pinned by a
+negative control: aberration, equation of equinoxes, the 2M equation-of-centre term, parallax. NOT pinned (below the
+noise): nutation in longitude (max 0.0048 deg), nutation in obliquity (0.0026), eccentricity's time term. They stay
+because they are part of the cited algorithm. Azimuth is only compared below 60 deg elevation (error grows as 1/cos(el)).
+Refraction note: `refraction_deg(0)` is 0.483 deg for a TRUE altitude of 0 (Saemundsson); the familiar 34 arcmin
+(0.567) is for an APPARENT altitude of 0. Do not mix them up when working on sunrise definitions.
+
 ## [background-set] Lights and shadows in a Background Set work in final renders (2026-12-11)
 Spike `scripts/spike_background_set.py`, headless Blender 5.1.1 (EEVEE id `BLENDER_EEVEE`, and Cycles). Scene A (blue world,
 ground, cube, ortho camera) with `background_set` = scene B (Sun, camera-invisible plane at 10 m with alpha 0.5, red world).
