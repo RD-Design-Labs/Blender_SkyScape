@@ -260,10 +260,10 @@ Mapping (S5.5): clear/few gives thin cirrus plus small cumulus; scattered/broken
 
 **Interfaces:** Consumes Tasks 3-4. Produces `Pacing = Literal["linear_time", "linear_shadow_angle", "dwell"]`; `TimelapseSpec(start_utc: datetime, end_utc: datetime, frame_start: int, frame_end: int, pacing: Pacing)`; `time_at_frame(spec: TimelapseSpec, frame: float, lat_deg: float, lon_deg: float) -> datetime` (UTC); `simulated_seconds_at_frame(spec, frame) -> float` (drives the cloud wind clock, always linear in real simulated time regardless of pacing, so clouds do not stutter).
 
-- [ ] **Step 1: Tests.** `test_endpoints`: first frame returns `start_utc`, last returns `end_utc`, for every pacing. `test_monotonic_time`: strictly non-decreasing across all frames for every pacing. `test_linear_time_is_linear`. `test_linear_shadow_angle_steps_are_even`: Seattle sunrise to sunset, per-frame azimuth steps vary by under 5% of their mean away from the extremes. `test_dwell_slows_at_highlights`: frames-per-hour near sunrise, solar noon and sunset exceed the mid-morning rate. `test_zenith_pass_is_finite` (Quito, near an equinox noon): no NaN, no azimuth jump over 15° between adjacent frames, time still monotonic. `test_polar_day_span_works` (Longyearbyen in June, 24 h span). `test_wind_clock_is_linear_even_with_dwell`.
-- [ ] **Step 2:** Run, expect FAIL. Implement: linear shadow angle inverts the unwrapped azimuth by bisection and falls back to linear time within 3° of zenith.
-- [ ] **Step 3:** Run, expect PASS; negative control: remove the zenith fallback and confirm the zenith test goes red.
-- [ ] **Step 4:** Commit `feat: timelapse mapping and pacing`.
+- [x] **Step 1: Tests.** `test_endpoints`: first frame returns `start_utc`, last returns `end_utc`, for every pacing. `test_monotonic_time`: strictly non-decreasing across all frames for every pacing. `test_linear_time_is_linear`. `test_linear_shadow_angle_steps_are_even`: Seattle sunrise to sunset, per-frame azimuth steps vary by under 5% of their mean away from the extremes. `test_dwell_slows_at_highlights`: frames-per-hour near sunrise, solar noon and sunset exceed the mid-morning rate. `test_zenith_pass_is_finite` (Quito, near an equinox noon): no NaN, no azimuth jump over 15° between adjacent frames, time still monotonic. `test_polar_day_span_works` (Longyearbyen in June, 24 h span). `test_wind_clock_is_linear_even_with_dwell`.
+- [x] **Step 2:** Run, expect FAIL. Implement: linear shadow angle inverts the unwrapped azimuth by bisection and falls back to linear time within 3° of zenith.
+- [x] **Step 3:** Run, expect PASS; negative control: remove the zenith fallback and confirm the zenith test goes red.
+- [x] **Step 4:** Commit `feat: timelapse mapping and pacing`.
 
 ---
 
