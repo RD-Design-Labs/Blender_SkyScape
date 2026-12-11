@@ -311,10 +311,10 @@ Mapping (S5.5): clear/few gives thin cirrus plus small cumulus; scattered/broken
 
 **Interfaces:** Consumes Tasks 4, 11, 13, 16. Produces `apply_sun_light(sun_object, light: SunLight, direction: tuple[float, float, float], overrides: SunOverrides) -> None` (strength in W/m², colour from `rgb`, `angle` from `angular_diameter_deg` in radians, rotation aiming the light along `-direction`; any override field set by the user wins) and `build_shadow_plane(handle: SkyHandle, layers) -> None` / `update_shadow_plane(handle, simulated_seconds, sun_direction)` (a large plane at the lowest shadow-casting layer's altitude, invisible to camera and reflections, casting shadow with alpha from the shared density group, position kept under the camera so it never ends).
 
-- [ ] **Step 1: Tests.** `test_strength_colour_angle_applied`; `test_override_wins_and_clears`; `test_sun_aims_opposite_the_direction_vector`; `test_plane_is_invisible_to_camera_but_casts_shadow` (render: plane not visible, ground shadowed); `test_shadow_moves_with_the_wind_clock`; `test_overcast_shadow_is_broad_and_dim`; `test_plane_follows_camera_within_tolerance`.
-- [ ] **Step 2:** Run, expect FAIL; implement; run, expect PASS; negative control: ignore overrides and confirm the override test goes red.
-- [ ] **Step 3:** Render the tree test scene (`C:\ClaudeProjects\VegitationSimulation\Tests\Tester_001.blend`, read-only copy under `scratch/`) with moving shadows across 6 frames; read the PNGs; confirm moving patches of light fall on the trunk.
-- [ ] **Step 4:** Commit `feat: derived sun light and moving cloud shadows`.
+- [x] **Step 1: Tests.** `test_strength_colour_angle_applied`; `test_override_wins_and_clears`; `test_sun_aims_opposite_the_direction_vector`; `test_plane_is_invisible_to_camera_but_casts_shadow` (render: plane not visible, ground shadowed); `test_shadow_moves_with_the_wind_clock`; `test_overcast_shadow_is_broad_and_dim`; `test_plane_follows_camera_within_tolerance`.
+- [x] **Step 2:** Run, expect FAIL; implement; run, expect PASS; negative control: ignore overrides and confirm the override test goes red.
+- [x] **Step 3:** Render the tree test scene (`C:\ClaudeProjects\VegitationSimulation\Tests\Tester_001.blend`, read-only copy under `scratch/`) with moving shadows across 6 frames; read the PNGs; confirm moving patches of light fall on the trunk.
+- [x] **Step 4:** Commit `feat: derived sun light and moving cloud shadows`.
 
 ---
 

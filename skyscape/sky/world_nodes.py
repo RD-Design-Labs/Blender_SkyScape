@@ -2,14 +2,13 @@
 
 Node tree (every node tagged ``skyscape_owned``, named ``SkyScape <Name>``)::
 
-    Texture Coordinate -> Atmosphere (Nishita Sky) -> Night Mix (ADD, factor Night Factor) -> Moon Add -> Background -> Output
+    Texture Coordinate -> Atmosphere (Nishita, sun disc, camera rays) / Atmosphere Lighting (no disc, other rays) -> Sky Rays -> Night Mix (ADD, factor Night Factor) -> Moon Add -> Background -> Output
                           Texture Coordinate -> Celestial X/Y/Z -> Celestial Vector -> Stars, Milky Way, planets -> Night Colour -/
                           Texture Coordinate -> Moon (disc shaded by Sun Direction and Moon Direction) -/
 
 ``build_world`` rebuilds the owned nodes only; ``update_world_time`` changes input values only (Nishita sun angles,
 Night Factor, the Sun/Moon/planet direction vectors and the nine rotation numbers), never nodes or links.
-All directions are unit vectors in Blender world axes. The Nishita sun disc is on so the sun is visible; Task 17
-decides how the Sun light and that disc share the lighting.
+All directions are unit vectors in Blender world axes. The sun disc is seen by camera rays only: the Sun light object lights the scene.
 """
 
 import math
@@ -60,25 +59,35 @@ def build_world(world: "bpy.types.World", state: SkyState, quality: Quality, alt
     coord = b.add("ShaderNodeTexCoord", "View Direction", 0)
     direction = coord.outputs["Generated"]  # in a world shader this is the unit view direction
 
-    sky = b.add(
-        "ShaderNodeTexSky",
-        "Atmosphere",
-        1,
-        sky_type="SINGLE_SCATTERING" if quality == "draft" else "MULTIPLE_SCATTERING",
-        sun_disc=True,
-        altitude=min(max(altitude_m, 0.0), 60000.0),
-        air_density=1.0,
-        aerosol_density=aerosol_density(state.visibility_km),
-        ozone_density=1.0,
-    )
-    # the Nishita types read the ray direction themselves (no Vector socket)
+    def nishita(name: str, disc: bool):
+        # the Nishita types read the ray direction themselves (no Vector socket)
+        return b.add(
+            "ShaderNodeTexSky",
+            name,
+            1,
+            sky_type="SINGLE_SCATTERING" if quality == "draft" else "MULTIPLE_SCATTERING",
+            sun_disc=disc,
+            altitude=min(max(altitude_m, 0.0), 60000.0),
+            air_density=1.0,
+            aerosol_density=aerosol_density(state.visibility_km),
+            ozone_density=1.0,
+        )
+
+    # The Sun light object lights the scene, so rays other than the camera's see a sky without the sun disc.
+    sky_view = nishita("Atmosphere", True)
+    sky_light = nishita("Atmosphere Lighting", False)
+    path = b.add("ShaderNodeLightPath", "Ray Type", 1)
+    sky = b.add("ShaderNodeMix", "Sky Rays", 2, data_type="RGBA", blend_type="MIX")
+    b.link(path.outputs["Is Camera Ray"], sky.inputs["Factor"])
+    b.link(sky_light.outputs["Color"], sky.inputs[6])
+    b.link(sky_view.outputs["Color"], sky.inputs[7])
 
     night_colour, moon_colour = build_night(b, direction, quality)
     factor = b.add("ShaderNodeValue", "Night Factor", 9)
     factor.outputs[0].default_value = 0.0
     mix = b.add("ShaderNodeMix", "Night Mix", 10, data_type="RGBA", blend_type="ADD")
     b.link(factor.outputs[0], mix.inputs["Factor"])
-    b.link(sky.outputs["Color"], mix.inputs[6])
+    b.link(sky.outputs[2], mix.inputs[6])
     b.link(night_colour, mix.inputs[7])
     moon = b.add("ShaderNodeMix", "Moon Add", 16, data_type="RGBA", blend_type="ADD")
     moon.inputs["Factor"].default_value = 1.0
@@ -109,9 +118,10 @@ def update_world_time(
     no input: the disc is shaded from the sun and moon directions.
     """
     z = sun_direction[2]
-    sky = _n(world, "Atmosphere")
-    sky.sun_elevation = math.asin(min(max(z, -1.0), 1.0))
-    sky.sun_rotation = _sun_rotation_rad(sun_direction)
+    for sky_name in ("Atmosphere", "Atmosphere Lighting"):
+        sky = _n(world, sky_name)
+        sky.sun_elevation = math.asin(min(max(z, -1.0), 1.0))
+        sky.sun_rotation = _sun_rotation_rad(sun_direction)
     _n(world, "Night Factor").outputs[0].default_value = night_factor(sun_elevation_deg(z))
     for name, vec in (("Sun Direction", sun_direction), ("Moon Direction", moon_direction)):
         node = _n(world, name)
