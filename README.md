@@ -12,7 +12,16 @@ and the light follows the sun, with no keyframing.
 - Design: [Docs/superpowers/specs/2026-12-11-skyscape-design.md](Docs/superpowers/specs/2026-12-11-skyscape-design.md)
 
 ## Data sources and credits
-*(Filled in as data is bundled: city database, star catalog, Milky Way texture, map provider.)*
+*(Filled in as data is bundled: city database, map provider.)*
+
+- **Stars:** Yale Bright Star Catalogue, 5th revised edition (Hoffleit and Warren, 1991; CDS catalogue V/50), public
+  domain, 9,096 stars with J2000 position, V magnitude and B-V. Fetched as `bsc5.dat` from the Harvard CfA
+  mirror (<http://tdc-www.harvard.edu/catalogs/bsc5.dat.gz>) and packed by `scripts/build_star_catalog.py`.
+- **Milky Way:** NASA/Goddard Space Flight Center Scientific Visualization Studio, "Deep Star Maps 2020"
+  (<https://svs.gsfc.nasa.gov/4851/>), `starmap_2020_4k_print.jpg` (1024x512, celestial coordinates), public
+  domain. Credit: NASA/GSFC SVS; Gaia DR2: ESA/Gaia/DPAC; Hipparcos and Tycho catalogues (ESA).
+- **Time zones:** IANA tz database (public domain), compiled files from the `tzdata` Python package, in
+  `skyscape/data/zoneinfo/`.
 
 ## Development
 See [CLAUDE.md](CLAUDE.md) for conventions and [Docs/05_Testing.md](Docs/05_Testing.md) for running the tests.

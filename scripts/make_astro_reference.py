@@ -242,6 +242,28 @@ def make_planets() -> dict:
     return {"header": header("Geocentric apparent RA/Dec of date; topocentric geometric az/el (pressure 0); V magnitude."),
             "rows": rows}
 
+# ---- Stars (plan Task 8) --------------------------------------------------------------------------------
+
+REFERENCE_STARS = ["Sirius", "Polaris", "Vega", "Arcturus", "Betelgeuse", "Antares"]
+
+
+def make_stars() -> dict:
+    """Apparent az/el of well-known stars from J2000 catalog places, to pin the sky rotation matrix."""
+    rows = []
+    for place, (lat, lon) in PLACES.items():
+        for iso in INSTANTS:
+            when = datetime.fromisoformat(iso)
+            obs = observer(lat, lon, when)
+            for name in REFERENCE_STARS:
+                star = ephem.star(name)
+                star.compute(obs)
+                rows.append({
+                    "star": name, "place": place, "lat_deg": lat, "lon_deg": lon, "utc": iso, "jd_ut": jd_ut(when),
+                    "ra2000_deg": math.degrees(star.a_ra), "dec2000_deg": math.degrees(star.a_dec),
+                    "magnitude": star.mag, "azimuth_deg": math.degrees(star.az), "elevation_deg": math.degrees(star.alt),
+                })
+    return {"header": header("J2000 catalog RA/Dec (a_ra, a_dec); apparent topocentric az/el, pressure 0."), "rows": rows}
+
 
 def main() -> None:
     os.makedirs(DATA, exist_ok=True)
@@ -259,6 +281,9 @@ def main() -> None:
     with open(os.path.join(DATA, "planet_reference.json"), "w", encoding="utf-8") as fh:
         json.dump(make_planets(), fh, indent=1)
     print("wrote tests/data/planet_reference.json")
+    with open(os.path.join(DATA, "star_reference.json"), "w", encoding="utf-8") as fh:
+        json.dump(make_stars(), fh, indent=1)
+    print("wrote tests/data/star_reference.json")
 
 
 if __name__ == "__main__":
