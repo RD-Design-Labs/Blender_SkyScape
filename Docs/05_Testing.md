@@ -87,3 +87,13 @@ drift). PNGs in `Docs/renders/task16/` (standard quality; one draft frame). **Lo
 Findings: the sky is bright and pale at this exposure (AgX at 0, same as Task 15), so thin cloud has little contrast: exposure is
 Task 17's light-strength job. Cumulus edges are soft because the toward-sun samples are few; High tier has six.
 No real cloud-atlas photo was compared (none bundled); the broken-cloud frame matches the look of a fair-weather stratocumulus field.
+
+## Visual checks: Task 17 sun lamp and cloud shadows (2026-12-11)
+
+`scripts/render_shadow_frames.py` on a read-only copy of `Tester_001.blend` (its own lamp and stand-in cube hidden; Cycles 48 samples, AgX, exposure -1.5,
+one cumulus layer at 1500 m, wind 15 m/s from the west, sun 52 deg), frames 15 simulated seconds apart. PNGs in `Docs/renders/task17/`.
+Measured mean brightness of the ground and trunk by frame: steady (0.503 / 0.439) for frames 0 to 3, a dip of about 6 to 7 percent at frame 4 (0.472 / 0.407) as a cloud
+shadow crosses the whole scene, back to normal at frame 5. At tree scale (12 m) a 1 km-class cloud shadow covers the scene almost uniformly, so "moving patches
+on the trunk" shows as a whole-scene light dip passing through rather than a sharp edge sweeping across; the effect is real but subtle at this coverage.
+**Looked at and measured by Claude only; visual sign-off is the owner's.** Exposure: a physical-scale sun lamp (about 125 at 950 W/m2) over-exposes at the default,
+so these renders use -1.5; an exposure helper belongs to the UI task.

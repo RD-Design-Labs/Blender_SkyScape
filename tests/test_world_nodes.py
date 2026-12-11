@@ -263,3 +263,36 @@ def test_moon_texture_is_the_bundled_map(world):
     image = _node(world, "Moon Texture").image
     assert image.size[0] == 1024
     assert image.get(OWNED_PROP)
+
+
+def test_sun_disc_is_seen_by_the_camera_but_does_not_light_the_scene(world):
+    """A white ground plane lit by the world alone gets sky light only: the Sun lamp is what lights it (no double lighting)."""
+    build_world(world, STATE, "draft")
+    update_world_time(world, _dir(0.0, 45.0), _dir(0, -60), IDENTITY, {})
+    scene = bpy.data.scenes.new("ground test")
+    scene.world = world
+    scene.render.engine = "CYCLES"
+    scene.cycles.samples = 16
+    scene.cycles.device = "CPU"
+    scene.cycles.use_denoising = False
+    mesh = bpy.data.meshes.new("ground")
+    mesh.from_pydata([(-100, -100, 0), (100, -100, 0), (100, 100, 0), (-100, 100, 0)], [], [(0, 1, 2, 3)])
+    plane = bpy.data.objects.new("ground", mesh)
+    scene.collection.objects.link(plane)
+    cam_data = bpy.data.cameras.new("cam")
+    cam = bpy.data.objects.new("cam", cam_data)
+    cam.location = (0.0, 0.0, 50.0)
+    scene.collection.objects.link(cam)
+    scene.camera = cam
+    try:
+        lit = _luminance(_render_mean(scene)[0])
+        for name in ("Atmosphere", "Atmosphere Lighting"):
+            _node(world, name).sun_disc = False
+        dark = _luminance(_render_mean(scene)[0])
+    finally:
+        bpy.data.scenes.remove(scene)
+        bpy.data.objects.remove(plane)
+        bpy.data.objects.remove(cam)
+        bpy.data.meshes.remove(mesh)
+        bpy.data.cameras.remove(cam_data)
+    assert lit == pytest.approx(dark, rel=0.05)

@@ -1,0 +1,219 @@
+"""Tests for skyscape.sky.shadow_plane: the invisible plane that casts moving cloud shadows. Runs only under Blender."""
+
+import math
+import os
+import tempfile
+
+import numpy as np
+import pytest
+
+from skyscape.constants import OWNED_PROP
+from skyscape.sky.cloudmodel import CloudLayer
+from skyscape.sky.lighting import sun_light
+
+bpy = pytest.importorskip("bpy")
+
+from mathutils import Vector  # isort: skip
+from skyscape.sky.scene_setup import create_sky, remove_sky  # isort: skip
+from skyscape.sky.shadow_plane import build_shadow_plane, update_shadow_plane  # isort: skip
+from skyscape.sky.sun_light import SunOverrides, apply_sun_light  # isort: skip
+
+pytestmark = pytest.mark.blender
+
+
+class FakeContext:
+    def __init__(self, scene):
+        self.scene = scene
+        self.window = None
+
+
+def _dir(az, el):
+    a, e = math.radians(az), math.radians(el)
+    return (math.cos(e) * math.sin(a), math.cos(e) * math.cos(a), math.sin(e))
+
+
+def _layer(kind="cumulus", coverage=0.55, wind=15.0, from_deg=270.0, altitude=1500.0, seed=4):
+    return CloudLayer(kind, altitude, 600.0, coverage, wind, from_deg, seed)
+
+
+@pytest.fixture
+def rig():
+    """A user scene with a ground plane, a camera 60 m up looking down, and the sky in current-scene mode."""
+    scene = bpy.data.scenes.new("shadow user")
+    scene.render.engine = "CYCLES"
+    scene.cycles.samples = 24
+    scene.cycles.device = "CPU"
+    scene.cycles.use_denoising = False
+    scene.cycles.use_adaptive_sampling = False
+    scene.render.resolution_x = scene.render.resolution_y = 32
+    scene.render.resolution_percentage = 100
+    scene.render.image_settings.file_format = "OPEN_EXR"
+    scene.render.image_settings.color_depth = "32"
+    mesh = bpy.data.meshes.new("ground")
+    mesh.from_pydata([(-6000, -6000, 0), (6000, -6000, 0), (6000, 6000, 0), (-6000, 6000, 0)], [], [(0, 1, 2, 3)])
+    ground_mat = bpy.data.materials.new("ground diffuse")  # plain diffuse: the default surface has view-dependent specular
+    ground_mat.use_nodes = True
+    nodes = ground_mat.node_tree.nodes
+    nodes.clear()
+    diffuse = nodes.new("ShaderNodeBsdfDiffuse")
+    out = nodes.new("ShaderNodeOutputMaterial")
+    ground_mat.node_tree.links.new(diffuse.outputs[0], out.inputs["Surface"])
+    mesh.materials.append(ground_mat)
+    ground = bpy.data.objects.new("ground", mesh)
+    scene.collection.objects.link(ground)
+    cam_data = bpy.data.cameras.new("cam")
+    cam_data.angle = math.radians(50.0)
+    cam_data.clip_end = 1.0e5  # the default 1 km would clip the plane at cloud height
+    cam = bpy.data.objects.new("cam", cam_data)
+    cam.location = (0.0, 0.0, 60.0)  # looks straight down by default: right = +X, up = +Y
+    scene.collection.objects.link(cam)
+    scene.camera = cam
+    handle = create_sky(FakeContext(scene), "current_scene")
+    scene.world.node_tree.nodes["Background"].inputs["Strength"].default_value = 0.0  # light the ground by the sun alone
+    yield scene, handle, cam
+    remove_sky(FakeContext(scene))
+    bpy.data.objects.remove(ground)
+    bpy.data.objects.remove(cam)
+    bpy.data.meshes.remove(mesh)
+    bpy.data.materials.remove(ground_mat)
+    bpy.data.cameras.remove(cam_data)
+    bpy.data.scenes.remove(scene)
+    for mat in [m for m in bpy.data.materials if m.get(OWNED_PROP)]:
+        bpy.data.materials.remove(mat)
+    for group in [g for g in bpy.data.node_groups if g.get(OWNED_PROP)]:
+        bpy.data.node_groups.remove(group)
+
+
+def _render(scene):
+    path = os.path.join(tempfile.mkdtemp(prefix="skyscape_shadow_"), "r.exr")
+    scene.render.filepath = path
+    bpy.ops.render.render(write_still=True, scene=scene.name)
+    img = bpy.data.images.load(path)
+    px = np.empty(img.size[0] * img.size[1] * 4, dtype=np.float32)
+    img.pixels.foreach_get(px)
+    bpy.data.images.remove(img)
+    os.remove(path)
+    n = scene.render.resolution_x
+    return px.reshape(n, n, 4)[:, :, :3].sum(axis=2)[::-1]  # row 0 is the top (+Y)
+
+
+def _light(handle, el=60.0, cover=0.0, az=180.0):
+    d = _dir(az, el)
+    apply_sun_light(handle.sun, sun_light(el, cover), d, SunOverrides())
+    return d
+
+
+def _contrast(img):
+    return float(img.std() / max(img.mean(), 1e-9))
+
+
+def test_plane_is_invisible_to_camera_but_casts_shadow(rig):
+    scene, handle, cam = rig
+    d = _light(handle)
+    layers = (_layer(),)
+    build_shadow_plane(handle, layers, "draft")
+    update_shadow_plane(handle, 0.0, d)
+    ground = _render(scene)
+    assert _contrast(ground) > 0.15  # sun-lit ground with shadow patches
+    # The same ground without the shadow rays seeing the plane is uniformly lit.
+    handle.shadow_plane.visible_shadow = False
+    assert _contrast(_render(scene)) < 0.02
+    handle.shadow_plane.visible_shadow = True
+
+    # Look up at the plane from below with its blocker swapped for a white emitter: only camera visibility decides whether it shows.
+    tree = handle.shadow_plane.data.materials[0].node_tree
+    emitter = tree.nodes.new("ShaderNodeEmission")
+    emitter.inputs["Strength"].default_value = 10.0
+    tree.links.new(emitter.outputs[0], tree.nodes["SkyScape Shadow Mix"].inputs[2])
+    for link in list(tree.nodes["SkyScape Shadow Mix"].inputs["Fac"].links):
+        tree.links.remove(link)
+    tree.nodes["SkyScape Shadow Mix"].inputs["Fac"].default_value = 1.0  # solid, so the probe cannot miss a gap
+    cam.rotation_euler = (math.pi, 0.0, 0.0)
+    assert _render(scene).max() < 1e-6  # invisible: just the black world
+    handle.shadow_plane.visible_camera = True
+    assert _render(scene).max() > 1.0  # the probe itself works
+    handle.shadow_plane.visible_camera = False
+    tree.nodes.remove(emitter)
+    cam.rotation_euler = (0.0, 0.0, 0.0)
+
+
+def _shift(a, b):
+    a = a - a.mean()
+    b = b - b.mean()
+    corr = np.fft.ifft2(np.fft.fft2(b) * np.conj(np.fft.fft2(a))).real
+    dy, dx = np.unravel_index(corr.argmax(), corr.shape)
+    n = a.shape[0]
+    return (dx - n if dx > n // 2 else dx), (dy - n if dy > n // 2 else dy)
+
+
+def test_shadow_moves_with_the_wind_clock(rig):
+    scene, handle, _cam = rig
+    d = _light(handle, el=89.0)  # nearly overhead: the shadow lies straight below its cloud
+    build_shadow_plane(handle, (_layer(wind=20.0, from_deg=270.0, coverage=0.5),), "draft")
+    update_shadow_plane(handle, 0.0, d)
+    a = _render(scene)
+    update_shadow_plane(handle, 10.0, d)  # 200 m east of where it was; the view is about 56 m wide
+    again = _render(scene)
+    update_shadow_plane(handle, 0.0, d)
+    back = _render(scene)
+    assert np.abs(a - back).max() < 1e-4
+    assert np.abs(a - again).mean() > 0.01 * a.mean()
+
+
+def test_shadow_drifts_the_way_the_wind_blows(rig):
+    scene, handle, cam = rig
+    cam.data.angle = math.radians(120.0)  # cloud features are 1.1 km: look from high up so several fit in the view
+    cam.location = (0.0, 0.0, 1000.0)
+    d = _light(handle, el=89.0)
+    build_shadow_plane(handle, (_layer(wind=20.0, from_deg=270.0, coverage=0.5, altitude=1500.0),), "draft")
+    update_shadow_plane(handle, 0.0, d)
+    a = _render(scene)
+    update_shadow_plane(handle, 15.0, d)  # 300 m east
+    b = _render(scene)
+    dx, dy = _shift(a, b)
+    assert dx > 0 and abs(dy) <= 1
+
+
+def test_overcast_shadow_is_broad_and_dim(rig):
+    scene, handle, cam = rig
+    cam.location = (0.0, 0.0, 600.0)
+    cam.data.angle = math.radians(120.0)
+    d = _light(handle, el=70.0, cover=0.0)
+    build_shadow_plane(handle, (_layer(kind="stratocumulus", coverage=0.5, altitude=1500.0),), "draft")
+    update_shadow_plane(handle, 0.0, d)
+    broken_img = _render(scene)
+    broken = _contrast(broken_img)
+    d = _light(handle, el=70.0, cover=1.0)  # overcast: dim beam and a 60 degree wide sun
+    build_shadow_plane(handle, (_layer(kind="stratus", coverage=1.0, altitude=800.0),), "draft")
+    update_shadow_plane(handle, 0.0, d)
+    overcast_img = _render(scene)
+    assert overcast_img.mean() < 0.4 * broken_img.mean()  # dim
+    assert _contrast(overcast_img) < 0.5 * broken  # broad: no hard patches
+
+
+def test_plane_follows_camera_within_tolerance(rig):
+    _scene, handle, cam = rig
+    build_shadow_plane(handle, (_layer(altitude=1500.0),), "draft")
+    up = (0.0, 0.0, 1.0)
+    for pos in ((0.0, 0.0, 60.0), (1234.5, -987.0, 60.0), (-5000.0, 20000.0, 100.0)):
+        cam.location = pos
+        _scene.view_layers[0].update()
+        update_shadow_plane(handle, 0.0, up)
+        plane = handle.shadow_plane
+        assert (plane.location.x, plane.location.y) == pytest.approx(pos[:2], abs=1e-3)
+        assert plane.location.z == pytest.approx(1500.0)
+    # Sun at 45 degrees from the south: the plane centre sits where the ray from the ground point meets cloud height.
+    cam.location = (100.0, 200.0, 60.0)
+    _scene.view_layers[0].update()
+    d = _dir(180.0, 45.0)
+    update_shadow_plane(handle, 0.0, d)
+    expected = Vector((100.0, 200.0)) + Vector((d[0], d[1])) / d[2] * (1500.0 - 60.0)
+    assert (handle.shadow_plane.location.x, handle.shadow_plane.location.y) == pytest.approx(tuple(expected), abs=1e-3)
+
+
+def test_no_shadow_layers_makes_a_clear_plane(rig):
+    scene, handle, _cam = rig
+    d = _light(handle)
+    build_shadow_plane(handle, (_layer("cirrus", altitude=9000.0),), "draft")  # cirrus casts no shadow
+    update_shadow_plane(handle, 0.0, d)
+    assert _contrast(_render(scene)) < 0.02

@@ -248,9 +248,14 @@ def test_remove_also_drops_the_shader_node_groups_and_images_the_world_used(user
     state = build_sky_state(0.5, 3)
     build_world(handle.world, state, "draft")
     build_clouds(handle.world, state.layers, "draft")
+    from skyscape.sky.shadow_plane import build_shadow_plane
+
+    build_shadow_plane(handle, state.layers, "draft")
+    assert any(m.get(OWNED_PROP) for m in bpy.data.materials)
     assert any(g.get(OWNED_PROP) for g in bpy.data.node_groups)
     assert any(i.get(OWNED_PROP) for i in bpy.data.images)
     remove_sky(bpy.context)
+    assert not [m for m in bpy.data.materials if m.get(OWNED_PROP)]
     assert not [g for g in bpy.data.node_groups if g.get(OWNED_PROP)]
     assert not [i for i in bpy.data.images if i.get(OWNED_PROP)]
 

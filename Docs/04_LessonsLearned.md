@@ -180,3 +180,11 @@ constant ambient colours came out far darker than the sky, so shaded cloud now m
 clouds by subtracting a clear-sky render before cross-correlating, or the sky gradient dominates the correlation peak. Cycles at 960x540x32 samples
 takes about 1 minute per standard frame (7 noise-4D evaluations per layer).
 `remove_sky` now drops owned node groups and images once no owned world is left.
+
+## [sun-light] Lamp scale, double lighting and the shadow plane (2026-12-11)
+Nishita's sun disc and a Sun lamp both light the scene: keep the disc for camera rays only (Light Path "Is Camera Ray" mixing a disc-less second sky node in for
+all other rays, `Atmosphere Lighting`). Measured: disc intensity 1 lights a white plane like a Sun lamp of strength about 132, so `SUN_ENERGY_PER_W_M2 = 0.132`.
+Cloud shadows: a plane with Mix(Transparent, Diffuse) whose alpha is the cloud density, ray visibility only `visible_shadow`. Probing traps: the camera default
+clip_end is 1 km (a plane at cloud height is clipped, so every "is it visible" probe reads black: set clip_end large); the default material has view-dependent
+specular, use a plain diffuse for ground in tests; test ground must be wider than the footprint (cloud features are about 1 km); `scene.view_layers[0].update()`
+not `bpy.context.view_layer.update()` for a non-active scene. `remove_sky` now also removes owned materials.
