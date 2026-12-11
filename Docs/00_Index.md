@@ -3,7 +3,7 @@
 ## Active threads
 | Thread | Doc | Status |
 |--------|-----|--------|
-| v1 implementation | `superpowers/plans/2026-12-11-skyscape-implementation.md` | Tasks 0-11 done (Background Set works; time/coords; sun position; solar events; time zones and DST; moon; planets; stars, sky rotation, Milky Way; offline cities; online lookup, coordinate paste; sun light model), Task 12 (sky condition, cloud layers, seed and locks) next |
+| v1 implementation | `superpowers/plans/2026-12-11-skyscape-implementation.md` | Tasks 0-12 done (Background Set works; time/coords; sun position; solar events; time zones and DST; moon; planets; stars, sky rotation, Milky Way; offline cities; online lookup, coordinate paste; sun light model; sky condition), Task 13 (timeline, timelapse mapping, pacing) next |
 
 ## Documents
 | File | What it is |
@@ -26,6 +26,7 @@ skyscape/                 the extension (zip root for Blender Extensions)
   geo/                    tz.py (bundled IANA zones, DST resolution, offset labels), cities.py (offline GeoNames search, nearest),
                           online.py (optional Open-Meteo lookup, OnlineError), coords_text.py (paste parser)
   sky/                    lighting.py (air mass, spectral-band sun irradiance, CCT, kelvin_to_rgb, softness, diffuse share), pure Python
+                          cloudmodel.py (Sky Condition to layers, seeded, locks, effective_cloud_cover), pure Python
   data/zoneinfo/          compiled IANA zone files (VERSION inside), built by scripts/bundle_zoneinfo.py
   data/cities.csv.gz      6,369 GeoNames cities (100k+ people and capitals), built by scripts/build_city_db.py
   data/stars.bin          9,096 Yale BSC stars (float32 ra, dec, V, B-V), built by scripts/build_star_catalog.py

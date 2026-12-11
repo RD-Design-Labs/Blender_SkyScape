@@ -113,3 +113,12 @@ Known limits: 3000 m altitude gives ~1190 W/m2 (real clear DNI is ~1050-1100, ab
 empirical CCT curve (5800 K high down to 1850 K at the horizon, driven by blue-green optical path), not integrated from the bands.
 `irradiance_w_m2` is the beam on a surface facing the sun (Blender's Sun strength); diffuse share uses Liu-Jordan clear-sky
 diffuse and Kasten-Czeplak cloud reduction. Kasten-Young air mass at 0 degrees is 38.0.
+
+## [clouds] Sky Condition model: one range test must not read its own table (2026-12-11)
+The first `test_values_stay_in_realistic_ranges` imported the module's altitude table, so widening cumulus to 5,000 m
+could not turn it red; the check now holds an independent copy and a separate test pins the module table equal to it
+(negative control: cumulus to 5,000 m goes red in both). Design: slider bands Clear <0.1, Few <0.3, Scattered <0.55, Broken
+<0.9, Overcast; every random draw happens in a fixed order from `random.Random(seed)` so a lock never shifts the stream
+(`test_locks_do_not_change_the_random_stream`). `effective_cloud_cover` (opacity-weighted screens: cirrus 0.25, stratus 1.0)
+is the `cloud_cover` input for `lighting.sun_light`; a full overcast deck gives >= 0.9. Wind direction is meteorological
+(blowing FROM); Task 16 must convert to drift direction. Locking `condition` rebuilds the mix for the previous slider value.
