@@ -82,3 +82,11 @@ small file is `starmap_2020_4k_print.jpg`, 1024x512 (43 KB, celestial coordinate
 resolution (0.35 deg per pixel) and has bright stars baked in; Task 15 must verify its orientation (RA direction, centre
 at RA 0 or 12h) and decide whether to upscale or swap in a larger Milky Way-only texture. J2000 vectors need precession
 to the date (0.36 deg after 26 years): `sky_rotation_matrix` includes it, and the star test goes red without it.
+
+## [data] GeoNames city data: elevation holes and accent folding (2026-12-11)
+`cities15000.txt` (columns 0-based: 1 name, 2 asciiname, 4 lat, 5 lon, 7 feature code, 8 country, 10 admin1, 14 population,
+15 elevation, 16 dem, 17 timezone) gives 6,369 rows at 100,000+ people or PPLC (capital); `cities.csv.gz` is 197 KiB. The DEM
+column uses -9999 for "no data" (it hit Bao'an, pop 4.5M): the builder maps it to 0, and `test_every_city_has_valid_fields`
+pins the range. NFKD alone does not fold every Latin letter (ß, ø, ł, đ, æ), so `fold` has a small translation table;
+"Zürich" has ASCII name "Zuerich", so both spellings are indexed. Admin1 names come from `admin1CodesASCII.txt` keyed
+`CC.code`. `country` is the ISO code (UI can show it as is). Source is CC BY 4.0, credited in the README.

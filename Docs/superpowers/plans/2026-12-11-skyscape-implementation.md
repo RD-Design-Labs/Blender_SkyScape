@@ -198,9 +198,9 @@ Decides S5.2's default. Throwaway, labelled as such; keep only the recorded resu
 
 **Interfaces:** Produces `City(name, admin1, country, lat_deg, lon_deg, elevation_m, tz_name, population)` and `CityDB.open(path: str | None = None) -> CityDB` with `search(query: str, limit: int = 8) -> list[City]` (accent-, case- and punctuation-insensitive prefix and word match, ranked by population) and `nearest(lat_deg, lon_deg) -> City`. Source: GeoNames (CC-BY 4.0), cities with population of at least 100,000 plus capitals (a few thousand; target under 1.5 MB gzipped), credited in `README.md`.
 
-- [ ] **Step 1: Tests.** `test_search_is_accent_insensitive`: `"sao paulo"` finds São Paulo; `"zurich"` finds Zürich. `test_search_ranks_by_population`: `"london"` returns London, GB first. `test_empty_and_no_match_return_empty_list`. `test_every_city_has_valid_fields`: lat in [-90, 90], lon in [-180, 180], `get_tz(tz_name)` succeeds, elevation in [-500, 6000]. `test_nearest_of_exact_coordinates`. `test_database_size`: file under 2 MB.
-- [ ] **Step 2:** Run, expect FAIL; write the build script (downloads GeoNames once on the developer machine; the add-on never does), implement search; run, expect PASS; negative control: remove accent folding and confirm red.
-- [ ] **Step 3:** Commit `feat: bundled offline city database and search`.
+- [x] **Step 1: Tests.** `test_search_is_accent_insensitive`: `"sao paulo"` finds São Paulo; `"zurich"` finds Zürich. `test_search_ranks_by_population`: `"london"` returns London, GB first. `test_empty_and_no_match_return_empty_list`. `test_every_city_has_valid_fields`: lat in [-90, 90], lon in [-180, 180], `get_tz(tz_name)` succeeds, elevation in [-500, 6000]. `test_nearest_of_exact_coordinates`. `test_database_size`: file under 2 MB.
+- [x] **Step 2:** Run, expect FAIL; write the build script (downloads GeoNames once on the developer machine; the add-on never does), implement search; run, expect PASS; negative control: remove accent folding and confirm red.
+- [x] **Step 3:** Commit `feat: bundled offline city database and search`.
 
 ---
 
