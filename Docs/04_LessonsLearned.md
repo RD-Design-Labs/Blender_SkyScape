@@ -102,3 +102,14 @@ declares `[permissions] network = "Optional city lookup by name"` (a test pins t
 the reason is at most 64 characters); `extension validate` passes. Coordinate paste: plain space-separated D M S without
 `°` marks is not accepted (it would be ambiguous with two decimals). City.tz_name from the service is not validated against
 the bundled zones: Task 18 must catch `KeyError` from `get_tz`.
+
+## [lighting] A single grey optical depth cannot give a sun model (2026-12-11)
+Plain Beer-Lambert (`exp(-tau * air_mass)`) with one broadband tau matched noon (990 W/m2) but gave ~1e-6 W/m2 at the horizon
+and 35% too little at 10 degrees: real extinction is spectral and water-vapour absorption saturates. `skyscape/sky/lighting.py`
+therefore uses four bands (blue/UV, green, red, near-IR; Rayleigh wavelength^-4, aerosol from visibility by Koschmieder over a
+1.2 km layer, ozone, and water vapour growing as air mass^0.5). Against Meinel and Meinel (1353 * 0.7^(AM^0.678)) it is within
+7% from 10 to 90 degrees (400/431 at 10, 649/649 at 20, 992/947 at zenith) and gives 21 W/m2 at 0.5, 67 at 2, 199 at 5 degrees.
+Known limits: 3000 m altitude gives ~1190 W/m2 (real clear DNI is ~1050-1100, about 10% high); the sun's own colour is an
+empirical CCT curve (5800 K high down to 1850 K at the horizon, driven by blue-green optical path), not integrated from the bands.
+`irradiance_w_m2` is the beam on a surface facing the sun (Blender's Sun strength); diffuse share uses Liu-Jordan clear-sky
+diffuse and Kasten-Czeplak cloud reduction. Kasten-Young air mass at 0 degrees is 38.0.
