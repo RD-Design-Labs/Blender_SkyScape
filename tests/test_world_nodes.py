@@ -239,7 +239,7 @@ def test_moon_texture_shows_the_near_side_with_north_up(world):
     mh, mw = mp.shape
     half_fov = math.atan(18.0 / 3200.0)
     sin_r = math.sin(math.radians(0.2666))
-    xs, got, want = [], [], []
+    got, want = [], []
     for row in range(size):
         for col in range(size):
             x = (col + 0.5) / size * 2.0 - 1.0
