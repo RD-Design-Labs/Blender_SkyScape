@@ -171,9 +171,9 @@ Decides S5.2's default. Throwaway, labelled as such; keep only the recorded resu
 
 **Interfaces:** Produces `PlanetPosition(name, ra_deg, dec_deg, azimuth_deg, elevation_deg, magnitude)` and `planet_positions(jd_ut: float, lat_deg: float, lon_deg: float) -> dict[str, PlanetPosition]` with keys `"venus", "mars", "jupiter", "saturn"` (Meeus ch. 31-33 heliocentric elements; geocentric conversion).
 
-- [ ] **Step 1: Tests.** RA/Dec within 0.1° of skyfield over the reference rows for all four planets; apparent magnitude within 0.5 of skyfield; elevation consistent with `equatorial_to_horizontal`.
-- [ ] **Step 2:** Run, expect FAIL; implement; run, expect PASS; negative control: swap Venus/Mars mean longitudes and confirm red.
-- [ ] **Step 3:** Commit `feat: bright planet positions`.
+- [x] **Step 1: Tests.** RA/Dec within 0.1° of skyfield over the reference rows for all four planets; apparent magnitude within 0.5 of skyfield; elevation consistent with `equatorial_to_horizontal`.
+- [x] **Step 2:** Run, expect FAIL; implement; run, expect PASS; negative control: swap Venus/Mars mean longitudes and confirm red.
+- [x] **Step 3:** Commit `feat: bright planet positions`.
 
 ---
 
