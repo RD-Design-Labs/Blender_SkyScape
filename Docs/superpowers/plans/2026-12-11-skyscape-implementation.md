@@ -214,10 +214,10 @@ Decides S5.2's default. Throwaway, labelled as such; keep only the recorded resu
 - `OnlineError(Exception)` with a human-readable message; the operator layer shows it and never lets it propagate
 - `parse_coordinates(text: str) -> tuple[float, float] | None` accepting `47.6062, -122.3321`, `47.6062 N 122.3321 W`, `47°36'22"N 122°19'59"W`, OSM URLs (`#map=12/47.6/-122.3`) and Google Maps URLs (`@47.6,-122.3,12z`); `None` for anything else or out-of-range values
 
-- [ ] **Step 1: Tests.** Use a fake transport returning canned JSON. `test_lookup_parses_name_elevation_timezone`; `test_network_failure_raises_online_error_with_message` (transport raises `OSError`); `test_malformed_json_raises_online_error`; `test_no_results_returns_empty_list`; `test_request_url_contains_only_the_query` (no other user data); `test_parse_coordinates` for each format above; `test_parse_rejects_lat_91_and_garbage`.
-- [ ] **Step 2:** Run, expect FAIL; implement; run, expect PASS; negative control: make the fake transport return junk and confirm the error test sees it.
-- [ ] **Step 3:** Add `[permissions] network = "Optional city lookup by name"` (reason must be 64 characters or fewer) to the manifest; rerun `extension validate`; the map button opens the user's browser with `webbrowser.open` on an OpenStreetMap URL and the paste button calls `parse_coordinates` (wired in Task 18).
-- [ ] **Step 4:** Commit `feat: optional online lookup and coordinate paste`.
+- [x] **Step 1: Tests.** Use a fake transport returning canned JSON. `test_lookup_parses_name_elevation_timezone`; `test_network_failure_raises_online_error_with_message` (transport raises `OSError`); `test_malformed_json_raises_online_error`; `test_no_results_returns_empty_list`; `test_request_url_contains_only_the_query` (no other user data); `test_parse_coordinates` for each format above; `test_parse_rejects_lat_91_and_garbage`.
+- [x] **Step 2:** Run, expect FAIL; implement; run, expect PASS; negative control: make the fake transport return junk and confirm the error test sees it.
+- [x] **Step 3:** Add `[permissions] network = "Optional city lookup by name"` (reason must be 64 characters or fewer) to the manifest; rerun `extension validate`; the map button opens the user's browser with `webbrowser.open` on an OpenStreetMap URL and the paste button calls `parse_coordinates` (wired in Task 18).
+- [x] **Step 4:** Commit `feat: optional online lookup and coordinate paste`.
 
 ---
 

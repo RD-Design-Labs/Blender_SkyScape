@@ -14,5 +14,7 @@ blender_version_min = "5.0.0"
 license = ["SPDX:GPL-3.0-or-later"]
 copyright = ["2026 RDdesignlabs"]
 
-# The "network" permission is added when the online city lookup lands (plan Task 8),
-# with the required one-line reason. Do not declare a permission the code does not use.
+# Used only by the optional online city lookup (skyscape/geo/online.py). Never declare a permission
+# the code does not use; the reason must be 64 characters or fewer.
+[permissions]
+network = "Optional city lookup by name"
