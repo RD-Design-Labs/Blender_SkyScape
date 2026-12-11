@@ -229,9 +229,9 @@ Decides S5.2's default. Throwaway, labelled as such; keep only the recorded resu
 
 Model: Kasten-Young air mass, Beer-Lambert extinction with a turbidity term from `visibility_km`, altitude pressure correction, colour temperature rising from about 2000 K at the horizon to about 5800 K at high elevation, cloud cover attenuating direct light and raising `angular_diameter_deg` from the true 0.53° toward a very soft source as cover goes from 0.5 to 1.0.
 
-- [ ] **Step 1: Tests.** `test_clear_noon_irradiance_range`: 800 to 1100 W/m² at 90° at sea level. `test_irradiance_monotonic_with_elevation` for 0 to 90°. `test_below_horizon_is_zero_direct`. `test_cct_range`: below 3000 K at 2° elevation, above 5000 K at 60°. `test_overcast_kills_direct_and_softens`: cover 1.0 gives direct under 10% of clear and angular diameter above 30°. `test_altitude_raises_irradiance`: 3000 m beats 0 m. `test_kelvin_to_rgb_is_warm_to_cool`: red over blue at 2000 K, blue over red at 9000 K. `test_lux_to_irradiance_ratio`: illuminance/irradiance between 90 and 120 lm/W for daylight.
-- [ ] **Step 2:** Run, expect FAIL; implement; run, expect PASS; negative control: remove the air-mass term and confirm monotonic test goes red.
-- [ ] **Step 3:** Commit `feat: physical sun light model`.
+- [x] **Step 1: Tests.** `test_clear_noon_irradiance_range`: 800 to 1100 W/m² at 90° at sea level. `test_irradiance_monotonic_with_elevation` for 0 to 90°. `test_below_horizon_is_zero_direct`. `test_cct_range`: below 3000 K at 2° elevation, above 5000 K at 60°. `test_overcast_kills_direct_and_softens`: cover 1.0 gives direct under 10% of clear and angular diameter above 30°. `test_altitude_raises_irradiance`: 3000 m beats 0 m. `test_kelvin_to_rgb_is_warm_to_cool`: red over blue at 2000 K, blue over red at 9000 K. `test_lux_to_irradiance_ratio`: illuminance/irradiance between 90 and 120 lm/W for daylight.
+- [x] **Step 2:** Run, expect FAIL; implement; run, expect PASS; negative control: remove the air-mass term and confirm monotonic test goes red.
+- [x] **Step 3:** Commit `feat: physical sun light model`.
 
 ---
 
