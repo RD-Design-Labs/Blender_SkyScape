@@ -12,7 +12,8 @@ Output goes to ``tests/data/`` with the tool version and generation date in each
 import json
 import math
 import os
-from datetime import UTC, datetime
+import urllib.request
+from datetime import UTC, date, datetime, timedelta
 
 import ephem
 
@@ -90,11 +91,77 @@ def make_sun() -> dict:
     return {"header": header("Geometric (pressure 0) topocentric az/el; geocentric apparent RA/Dec of date."), "rows": rows}
 
 
+# ---- Solar events (plan Task 4) -------------------------------------------------------------------------
+
+EVENT_DATES = [date(2026, 3, 20), date(2026, 6, 21), date(2026, 9, 5), date(2026, 12, 21)]
+# Event name -> (sun centre elevation in degrees, "rise" or "set", PyEphem search direction)
+HORIZON_EVENTS = {
+    "astro_dawn": (-18.0, "rise"), "nautical_dawn": (-12.0, "rise"), "civil_dawn": (-6.0, "rise"),
+    "blue_hour_morning_start": (-8.0, "rise"), "golden_hour_morning_start": (-4.0, "rise"),
+    "sunrise": (-0.833, "rise"), "golden_hour_morning_end": (6.0, "rise"),
+    "golden_hour_evening_start": (6.0, "set"), "sunset": (-0.833, "set"),
+    "golden_hour_evening_end": (-4.0, "set"), "blue_hour_evening_end": (-8.0, "set"),
+    "civil_dusk": (-6.0, "set"), "nautical_dusk": (-12.0, "set"), "astro_dusk": (-18.0, "set"),
+}
+WINDOW_HOURS = 12.1  # crossings lie between the antitransit and the transit, 12 h either side of it
+
+
+def _iso(d: ephem.Date | None) -> str | None:
+    return None if d is None else d.datetime().strftime("%Y-%m-%dT%H:%M:%S")
+
+
+def event_rows() -> list[dict]:
+    rows = []
+    for place, (lat, lon) in PLACES.items():
+        offset = round(lon / 15.0)
+        for day in EVENT_DATES:
+            local_noon_utc = datetime(day.year, day.month, day.day, 12) - timedelta(hours=offset)
+            obs = observer(lat, lon, local_noon_utc)
+            sun = ephem.Sun()
+            prev_t, next_t = obs.previous_transit(sun), obs.next_transit(sun)
+            noon = prev_t if abs(prev_t - obs.date) <= abs(next_t - obs.date) else next_t
+            events = {"solar_noon": _iso(noon)}
+            obs.date = noon
+            events["solar_midnight"] = _iso(obs.previous_antitransit(sun))
+            for name, (horizon, kind) in HORIZON_EVENTS.items():
+                obs.date = noon
+                obs.horizon = str(horizon)
+                try:
+                    found = obs.previous_rising(sun, use_center=True) if kind == "rise" else obs.next_setting(sun, use_center=True)
+                except (ephem.AlwaysUpError, ephem.NeverUpError):
+                    found = None
+                if found is not None and abs(found - noon) * 24.0 > WINDOW_HOURS:
+                    found = None
+                events[name] = _iso(found)
+            rows.append({"place": place, "lat_deg": lat, "lon_deg": lon, "date": day.isoformat(),
+                         "utc_offset_hours": offset, "pyephem": events, "usno": usno_sun(lat, lon, day, offset)})
+    return rows
+
+
+def usno_sun(lat: float, lon: float, day: date, offset: int) -> dict:
+    """Official US Naval Observatory sun data (minute resolution, local time at the given whole-hour offset)."""
+    url = f"https://aa.usno.navy.mil/api/rstt/oneday?date={day.isoformat()}&coords={lat},{lon}&tz={offset}"
+    with urllib.request.urlopen(url, timeout=30) as resp:
+        data = json.load(resp)["properties"]["data"]
+    names = {"Begin Civil Twilight": "civil_dawn", "Rise": "sunrise", "Upper Transit": "solar_noon",
+             "Set": "sunset", "End Civil Twilight": "civil_dusk"}
+    out = dict.fromkeys(names.values())
+    for item in data["sundata"]:
+        if item["phen"] in names:
+            out[names[item["phen"]]] = item["time"]
+    return out
+
+
 def main() -> None:
     os.makedirs(DATA, exist_ok=True)
     with open(os.path.join(DATA, "sun_reference.json"), "w", encoding="utf-8") as fh:
         json.dump(make_sun(), fh, indent=1)
     print("wrote tests/data/sun_reference.json")
+    note = ("pyephem: UTC ISO times, sun centre crossing the stated elevation, no refraction. usno: official "
+            "aa.usno.navy.mil/api/rstt/oneday, local HH:MM at utc_offset_hours; null where the event does not occur.")
+    with open(os.path.join(DATA, "solar_events_reference.json"), "w", encoding="utf-8") as fh:
+        json.dump({"header": header(note), "rows": event_rows()}, fh, indent=1)
+    print("wrote tests/data/solar_events_reference.json")
 
 
 if __name__ == "__main__":
