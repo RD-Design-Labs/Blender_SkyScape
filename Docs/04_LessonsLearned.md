@@ -90,3 +90,15 @@ column uses -9999 for "no data" (it hit Bao'an, pop 4.5M): the builder maps it t
 pins the range. NFKD alone does not fold every Latin letter (ß, ø, ł, đ, æ), so `fold` has a small translation table;
 "Zürich" has ASCII name "Zuerich", so both spellings are indexed. Admin1 names come from `admin1CodesASCII.txt` keyed
 `CC.code`. `country` is the ISO code (UI can show it as is). Source is CC BY 4.0, credited in the README.
+
+## [network] Open-Meteo geocoding shape and the network permission (2026-12-11)
+`geocoding-api.open-meteo.com/v1/search?name=&count=&language=en&format=json` returns `results[]` with `name, latitude,
+longitude, elevation, timezone, country_code, admin1, population` (population is often absent; a no-hit reply has no
+`results` key at all). For a point, `api.open-meteo.com/v1/forecast?latitude=&longitude=&timezone=auto&current=temperature_2m`
+returns top-level `elevation` and `timezone`; there is no separate reverse-geocoding call, so that is the one used.
+Both are keyless and carry only the typed name or the coordinates. `default_transport` refuses non-https, sends the User-Agent
+`SkyScape-Blender-Addon`, times out at 5 s. `OnlineError` wraps OSError/URLError/timeouts and any unreadable reply. The manifest
+declares `[permissions] network = "Optional city lookup by name"` (a test pins that only `geo/online.py` imports networking and
+the reason is at most 64 characters); `extension validate` passes. Coordinate paste: plain space-separated D M S without
+`°` marks is not accepted (it would be ambiguous with two decimals). City.tz_name from the service is not validated against
+the bundled zones: Task 18 must catch `KeyError` from `get_tz`.
