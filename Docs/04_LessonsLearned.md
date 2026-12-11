@@ -58,3 +58,10 @@ within the "few MB" budget. `get_tz` reads them with `ZoneInfo.from_file`, so th
 DST rule: `replace(tzinfo=tz, fold=0).astimezone(UTC)` gives both wanted behaviours at once: a gap time uses the pre-change
 offset (02:30 becomes 03:30), an overlap time is the first occurrence. `fold=1` flips both (verified red). Refresh the bundle
 yearly or when a zone's rules change; the version is in `skyscape/data/zoneinfo/VERSION`.
+
+## [astro] Moon: PyEphem's `earth_distance` is topocentric when an observer is passed (2026-12-11)
+`ephem.Moon(observer).earth_distance` is the observer-to-moon distance (differs from geocentric by up to 6,400 km), and
+`.size` is likewise topocentric. For geocentric reference values build `ephem.Moon(date)` with no observer
+(`scripts/make_astro_reference.py` does). Meeus ch. 47 with all 60+60 terms matched PyEphem to 0.002 deg in elevation
+and azimuth (66 rows), 30-50 s on full and new moon instants. A day with no moonrise is normal (about 50 min later each
+day), and at 78N the moon can stay up or down for days: `moon_events` returns `None` for the missing event.
