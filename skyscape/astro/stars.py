@@ -9,10 +9,51 @@ Units: degrees, Julian days (UT), magnitudes.
 """
 
 import math
+import os
+import struct
+import sys
+from array import array
+from dataclasses import dataclass
+from functools import lru_cache
 
 from .timeutil import local_sidereal_deg
 
 _J2000_JD = 2451545.0
+
+STARS_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "stars.bin")
+_MAGIC = b"SKYSTAR1"
+
+
+@dataclass(frozen=True)
+class StarCatalog:
+    """Parallel sequences, brightest star first. RA and Dec are J2000 degrees; ``bv`` is the B-V colour index."""
+
+    ra_deg: tuple[float, ...]
+    dec_deg: tuple[float, ...]
+    magnitude: tuple[float, ...]
+    bv: tuple[float, ...]
+
+    def __len__(self) -> int:
+        return len(self.ra_deg)
+
+
+@lru_cache(maxsize=1)
+def load_catalog(path: str = STARS_PATH) -> StarCatalog:
+    """Read ``stars.bin`` (written by ``scripts/build_star_catalog.py``: Yale Bright Star Catalogue, 5th ed.)."""
+    with open(path, "rb") as f:
+        data = f.read()
+    if data[:8] != _MAGIC:
+        raise ValueError(f"{path} is not a SkyScape star catalog")
+    (count,) = struct.unpack("<I", data[8:12])
+    values = array("f")
+    values.frombytes(data[12 : 12 + 16 * count])
+    if len(values) != 4 * count:
+        raise ValueError(f"{path} is truncated: expected {count} stars")
+    if sys.byteorder == "big":
+        values.byteswap()
+    columns = [tuple(float(v) for v in values[i::4]) for i in range(4)]
+    return StarCatalog(*columns)
+
 
 Matrix3 = tuple[tuple[float, float, float], tuple[float, float, float], tuple[float, float, float]]
 

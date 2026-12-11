@@ -3,6 +3,7 @@
 import json
 import math
 import os
+from pathlib import Path
 
 import pytest
 
@@ -69,3 +70,51 @@ def test_north_offset_rotates_clockwise_from_above():
     assert x > 0.5 and abs(y) < 0.1
     x0, y0, _ = _apply(stars.sky_rotation_matrix(jd, 47.6, -122.3, 0.0), polaris)
     assert y0 > 0.5 and abs(x0) < 0.1
+
+
+def test_catalog_size_and_licence_note():
+    catalog = stars.load_catalog()
+    assert 8000 <= len(catalog) <= 10000
+    assert os.path.getsize(stars.STARS_PATH) < 400 * 1024
+    for column in (catalog.ra_deg, catalog.dec_deg, catalog.magnitude, catalog.bv):
+        assert len(column) == len(catalog)
+    assert all(0.0 <= ra < 360.0 for ra in catalog.ra_deg)
+    assert all(-90.0 <= dec <= 90.0 for dec in catalog.dec_deg)
+    readme = Path(__file__).resolve().parent.parent.joinpath("README.md").read_text(encoding="utf-8")
+    assert "Yale Bright Star Catalogue" in readme and "public domain" in readme.lower()
+
+
+def test_sirius_present():
+    catalog = stars.load_catalog()
+    i = min(range(len(catalog)), key=lambda k: catalog.magnitude[k])
+    assert catalog.magnitude[i] == pytest.approx(-1.46, abs=0.1)
+    assert catalog.ra_deg[i] == pytest.approx(101.29, abs=0.05)
+    assert catalog.dec_deg[i] == pytest.approx(-16.72, abs=0.05)
+    assert catalog.bv[i] == pytest.approx(0.0, abs=0.05)  # Sirius is blue-white
+
+
+def test_catalog_has_plausible_colours_and_depth():
+    catalog = stars.load_catalog()
+    assert max(catalog.magnitude) > 6.0 and max(catalog.magnitude) < 8.5
+    assert min(catalog.bv) < -0.2 and max(catalog.bv) > 1.5  # blue giants to red giants
+    betelgeuse = next(k for k in range(len(catalog)) if abs(catalog.ra_deg[k] - 88.79) < 0.1 and abs(catalog.dec_deg[k] - 7.41) < 0.1)
+    assert catalog.bv[betelgeuse] > 1.5
+
+
+def test_bad_catalog_is_rejected(tmp_path):
+    bad = tmp_path / "bad.bin"
+    bad.write_bytes(b"NOTSTARS" + b"\x00" * 8)
+    with pytest.raises(ValueError, match="not a SkyScape star catalog"):
+        stars.load_catalog.__wrapped__(str(bad))
+    short = tmp_path / "short.bin"
+    short.write_bytes(b"SKYSTAR1" + (5).to_bytes(4, "little") + b"\x00" * 16)
+    with pytest.raises(ValueError, match="truncated"):
+        stars.load_catalog.__wrapped__(str(short))
+
+
+def test_total_bundled_data_under_budget():
+    # A failing check means stop and ask the owner (CLAUDE.md: bundled data stays a few MB).
+    root = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "skyscape", "data")
+    total = sum(os.path.getsize(os.path.join(d, f)) for d, _, files in os.walk(root) for f in files)
+    assert total < 10 * 1024 * 1024, total
+    assert os.path.getsize(os.path.join(root, "milkyway.jpg")) > 10_000
