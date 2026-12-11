@@ -3,7 +3,7 @@
 ## Active threads
 | Thread | Doc | Status |
 |--------|-----|--------|
-| v1 implementation | `superpowers/plans/2026-12-11-skyscape-implementation.md` | Task 0 done, Task 1 (Background Set spike) next |
+| v1 implementation | `superpowers/plans/2026-12-11-skyscape-implementation.md` | Tasks 0-1 done (Background Set works, Sky scene stays default), Task 2 next |
 
 ## Documents
 | File | What it is |

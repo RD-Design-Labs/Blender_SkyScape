@@ -56,7 +56,7 @@ In priority order, from the user:
 - Everything the add-on makes is named with a `SkyScape` prefix and tagged with a custom property. **Remove Sky** deletes exactly those datablocks and restores the previous world link.
 - Existing HDRI worlds are untouched until the user presses **Create Sky**.
 - **North direction** control with a viewport compass arrow (scan scenes rarely have north on +Y).
-- **Early spike required:** verify that lights and shadow-casting objects in a Background Set light and shadow the active scene correctly in EEVEE (and Cycles). If not, fall back to the single-scene mode as default and say so. Do this before building on the design.
+- **Spike result (2026-12-11, plan Task 1):** lights and shadow-casting objects in a Background Set light and shadow the active scene correctly in final EEVEE and Cycles renders, including partial shadows from a transparent, camera-invisible plane. The Sky scene stays the default. Still to confirm in the live EEVEE viewport (plan Task 18). Details: `Docs/04_LessonsLearned.md` `[background-set]`.
 
 ### 5.3 Time and events
 - Time modes: clock (AM/PM), solar time. Hours and minutes entry; AM/PM.

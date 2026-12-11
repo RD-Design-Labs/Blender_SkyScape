@@ -74,11 +74,11 @@ Decides S5.2's default. Throwaway, labelled as such; keep only the recorded resu
 
 **Interfaces:** Produces the decision `DEFAULT_SCENE_MODE: "sky_scene" | "current_scene"` consumed by Task 14.
 
-- [ ] **Step 1:** In a new scene `A` (never the user's), add a ground plane and a cube. In scene `B`, add a Sun light and a plane at 50 m with a transparent (alpha-textured) material casting shadow. Set `A.background_set = B`. Give `A` its own world.
-- [ ] **Step 2:** Render `A` in EEVEE and Cycles at 64x64. Measure mean luminance of a ground patch inside the cube's expected shadow versus a lit patch.
-- [ ] **Step 3:** Pass criteria, for each engine: (a) the Sun in `B` lights objects in `A`; (b) the shadow patch luminance is below 0.5x the lit patch; (c) the transparent plane's shadow is partial, not all-or-nothing; (d) the world used is `A`'s.
-- [ ] **Step 4:** Record results (pass/fail per criterion per engine) in `Docs/04_LessonsLearned.md` tagged `[background-set]`. If any of a, b, d fails in either engine, the default becomes `"current_scene"` and S5.2 is amended to say so.
-- [ ] **Step 5:** Commit `docs: record background set spike result`. Do not commit `scratch/`.
+- [x] **Step 1:** In a new scene `A` (never the user's), add a ground plane and a cube. In scene `B`, add a Sun light and a plane at 50 m with a transparent (alpha-textured) material casting shadow. Set `A.background_set = B`. Give `A` its own world.
+- [x] **Step 2:** Render `A` in EEVEE and Cycles at 64x64. Measure mean luminance of a ground patch inside the cube's expected shadow versus a lit patch.
+- [x] **Step 3:** Pass criteria, for each engine: (a) the Sun in `B` lights objects in `A`; (b) the shadow patch luminance is below 0.5x the lit patch; (c) the transparent plane's shadow is partial, not all-or-nothing; (d) the world used is `A`'s.
+- [x] **Step 4:** Record results (pass/fail per criterion per engine) in `Docs/04_LessonsLearned.md` tagged `[background-set]`. If any of a, b, d fails in either engine, the default becomes `"current_scene"` and S5.2 is amended to say so.
+- [x] **Step 5:** Commit `docs: record background set spike result`. Do not commit `scratch/`.
 
 ---
 
