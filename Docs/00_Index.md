@@ -3,7 +3,7 @@
 ## Active threads
 | Thread | Doc | Status |
 |--------|-----|--------|
-| v1 implementation | `superpowers/plans/2026-12-11-skyscape-implementation.md` | Tasks 0-5 done (Background Set works; time/coords; sun position; solar events; time zones and DST), Task 6 (moon) next |
+| v1 implementation | `superpowers/plans/2026-12-11-skyscape-implementation.md` | Tasks 0-6 done (Background Set works; time/coords; sun position; solar events; time zones and DST; moon), Task 7 (planets, celestial chain) next |
 
 ## Documents
 | File | What it is |
@@ -19,7 +19,8 @@
 skyscape/                 the extension (zip root for Blender Extensions)
   __init__.py             register/unregister only
   astro/                  pure-Python astronomy: timeutil.py (JD, delta T, sidereal), coords.py, sun.py (apparent sun, refraction),
-                          solartime.py (equation of time, solar time), events.py (dawn to dusk, polar status)
+                          solartime.py (equation of time, solar time), events.py (dawn to dusk, polar status),
+                          moon.py (Meeus ch. 47 position, phase, rise/set, supermoon, illuminance)
   geo/                    tz.py (bundled IANA zones, DST resolution, offset labels)
   data/zoneinfo/          compiled IANA zone files (VERSION inside), built by scripts/bundle_zoneinfo.py
   blender_manifest.toml   extension metadata and permissions

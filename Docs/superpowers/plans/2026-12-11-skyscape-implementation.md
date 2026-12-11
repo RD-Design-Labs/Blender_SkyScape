@@ -159,9 +159,9 @@ Decides S5.2's default. Throwaway, labelled as such; keep only the recorded resu
 - `next_phase(after: datetime, phase: Literal["new", "full"]) -> datetime`; `is_supermoon(full_moon: datetime) -> bool` (distance under 360,000 km at the full moon instant)
 - `moon_illuminance_lux(position: MoonPosition) -> float` (roughly 0.25 lux at full moon high in the sky, scaling with phase and distance)
 
-- [ ] **Step 1: Tests.** Position within 0.1° of skyfield over the reference rows (Meeus ch. 47 truncated series meets this). `test_known_full_moons_2026`: `next_phase` matches skyfield's dated full moons within 2 minutes. `test_phase_fraction_extremes`: illuminated fraction is below 0.01 at new moon and above 0.99 at full moon. `test_event_may_not_exist_at_high_latitude`: a day with no moonrise at 78°N returns `None` for it. `test_illuminance_full_moon_range`: 0.1 to 0.3 lux at full moon, elevation above 45°. `test_supermoon_flag` on a known 2026 supermoon from the skyfield reference.
-- [ ] **Step 2:** Run, expect FAIL; implement; run, expect PASS; negative control: remove the dominant perturbation term and confirm the 0.1° test goes red.
-- [ ] **Step 3:** Commit `feat: moon position, phase, events and brightness`.
+- [x] **Step 1: Tests.** Position within 0.1° of skyfield over the reference rows (Meeus ch. 47 truncated series meets this). `test_known_full_moons_2026`: `next_phase` matches skyfield's dated full moons within 2 minutes. `test_phase_fraction_extremes`: illuminated fraction is below 0.01 at new moon and above 0.99 at full moon. `test_event_may_not_exist_at_high_latitude`: a day with no moonrise at 78°N returns `None` for it. `test_illuminance_full_moon_range`: 0.1 to 0.3 lux at full moon, elevation above 45°. `test_supermoon_flag` on a known 2026 supermoon from the skyfield reference.
+- [x] **Step 2:** Run, expect FAIL; implement; run, expect PASS; negative control: remove the dominant perturbation term and confirm the 0.1° test goes red.
+- [x] **Step 3:** Commit `feat: moon position, phase, events and brightness`.
 
 ---
 
