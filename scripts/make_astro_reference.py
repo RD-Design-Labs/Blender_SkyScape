@@ -151,6 +151,79 @@ def usno_sun(lat: float, lon: float, day: date, offset: int) -> dict:
             out[names[item["phen"]]] = item["time"]
     return out
 
+# ---- Moon (plan Task 6) ---------------------------------------------------------------------------------
+
+AU_KM = 149597870.7
+MOON_EVENT_PLACES = ["Seattle", "Quito", "Sydney", "Longyearbyen"]
+# (place, first date, number of consecutive days): spread through 2026, plus a month at 78N where days lack events.
+MOON_EVENT_RUNS = [("Seattle", date(2026, 3, 1), 6), ("Quito", date(2026, 7, 10), 6), ("Sydney", date(2026, 11, 1), 6),
+                   ("Longyearbyen", date(2026, 1, 1), 6), ("Longyearbyen", date(2026, 6, 1), 30),
+                   ("Longyearbyen", date(2026, 12, 1), 30)]
+
+
+def _limb_angle(moon: ephem.Moon, sun: ephem.Sun) -> float:
+    """Position angle of the bright limb from the PyEphem geocentric places (Meeus 48.5), degrees 0-360."""
+    a0, d0, a, d = sun.g_ra, sun.g_dec, moon.g_ra, moon.g_dec
+    return math.degrees(math.atan2(math.cos(d0) * math.sin(a0 - a),
+                                   math.sin(d0) * math.cos(d) - math.cos(d0) * math.sin(d) * math.cos(a0 - a))) % 360.0
+
+
+def make_moon() -> dict:
+    rows = []
+    for place, (lat, lon) in PLACES.items():
+        for iso in INSTANTS:
+            when = datetime.fromisoformat(iso)
+            obs = observer(lat, lon, when)
+            moon, sun = ephem.Moon(obs), ephem.Sun(obs)
+            geo = ephem.Moon(obs.date)  # no observer: geocentric distance and size
+            rows.append({
+                "place": place, "lat_deg": lat, "lon_deg": lon, "utc": iso, "jd_ut": jd_ut(when),
+                "azimuth_deg": math.degrees(moon.az), "elevation_deg": math.degrees(moon.alt),
+                "illuminated_fraction": moon.phase / 100.0, "distance_km": geo.earth_distance * AU_KM,
+                "angular_diameter_deg": geo.size / 3600.0, "bright_limb_angle_deg": _limb_angle(moon, sun),
+                "last_new_moon_utc": _iso(ephem.previous_new_moon(obs.date)),
+            })
+    phases = {"full": [], "new": []}
+    d = ephem.Date("2026/01/01")
+    for kind, fn in (("full", ephem.next_full_moon), ("new", ephem.next_new_moon)):
+        t = d
+        while True:
+            t = fn(t)
+            if t.datetime().year > 2026:
+                break
+            moon = ephem.Moon(t)
+            phases[kind].append({"utc": _iso(t), "distance_km": moon.earth_distance * AU_KM})
+    return {"header": header("Topocentric geometric az/el (pressure 0); geocentric distance; phase from PyEphem."),
+            "rows": rows, "phases_2026": phases, "events": moon_event_rows()}
+
+
+def moon_event_rows() -> list[dict]:
+    """Rise, set and transit for whole local days (fixed whole-hour UTC offset); None when absent that day."""
+    rows = []
+    for place, first, count in MOON_EVENT_RUNS:
+        lat, lon = PLACES[place]
+        offset = round(lon / 15.0)
+        for k in range(count):
+            day = first + timedelta(days=k)
+            start = datetime(day.year, day.month, day.day) - timedelta(hours=offset)
+            end = start + timedelta(days=1)
+            obs = observer(lat, lon, start)
+            obs.horizon = "-0.5667"
+            moon = ephem.Moon()
+            found = {}
+            for name, fn in (("moonrise", obs.next_rising), ("moonset", obs.next_setting), ("transit", obs.next_transit)):
+                obs.date = start.strftime("%Y/%m/%d %H:%M:%S")
+                try:
+                    t = fn(moon)
+                except (ephem.AlwaysUpError, ephem.NeverUpError):
+                    t = None
+                if t is not None and t.datetime() >= end:
+                    t = None
+                found[name] = _iso(t)
+            rows.append({"place": place, "lat_deg": lat, "lon_deg": lon, "date": day.isoformat(),
+                         "utc_offset_hours": offset, **found})
+    return rows
+
 
 def main() -> None:
     os.makedirs(DATA, exist_ok=True)
@@ -162,6 +235,9 @@ def main() -> None:
     with open(os.path.join(DATA, "solar_events_reference.json"), "w", encoding="utf-8") as fh:
         json.dump({"header": header(note), "rows": event_rows()}, fh, indent=1)
     print("wrote tests/data/solar_events_reference.json")
+    with open(os.path.join(DATA, "moon_reference.json"), "w", encoding="utf-8") as fh:
+        json.dump(make_moon(), fh, indent=1)
+    print("wrote tests/data/moon_reference.json")
 
 
 if __name__ == "__main__":
