@@ -65,3 +65,11 @@ yearly or when a zone's rules change; the version is in `skyscape/data/zoneinfo/
 (`scripts/make_astro_reference.py` does). Meeus ch. 47 with all 60+60 terms matched PyEphem to 0.002 deg in elevation
 and azimuth (66 rows), 30-50 s on full and new moon instants. A day with no moonrise is normal (about 50 min later each
 day), and at 78N the moon can stay up or down for days: `moon_events` returns `None` for the missing event.
+
+## [astro] Planets: JPL approximate Keplerian elements, Saturn is the limit (2026-12-11)
+`planets.py` uses Standish's Table 1 elements (1800-2050), not the VSOP87 tables (too large to bundle for four dots).
+Against PyEphem over 66 place/instant rows: Venus 0.010 deg, Mars 0.011, Jupiter 0.035, Saturn 0.107 (a steady
++0.07 deg RA offset in 2026, sign flipping in 2011). Switching Jupiter/Saturn to Table 2a plus the b,c,s,f terms changed Saturn
+by under 0.002 deg, so it is the element fit, not a missing term. Saturn's test limit is therefore 0.12 deg (plan: 0.1);
+invisible in a render (a fifth of the moon's width). Accuracy degrades slowly after 2050. Magnitudes (worst 0.27)
+omit Saturn's ring-longitude term.
