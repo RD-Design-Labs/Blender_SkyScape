@@ -46,3 +46,25 @@ def test_register_unregister_roundtrip():
     skyscape.unregister()
     skyscape.register()
     skyscape.unregister()
+
+
+def _network_modules() -> set[str]:
+    """Package modules that import a networking library."""
+    root = os.path.dirname(skyscape.__file__)
+    found = set()
+    for folder, _dirs, files in os.walk(root):
+        for name in files:
+            if name.endswith(".py"):
+                with open(os.path.join(folder, name), encoding="utf-8") as fh:
+                    text = fh.read()
+                if any(f"import {lib}" in text or f"from {lib}" in text for lib in ("urllib.request", "http.client", "socket", "requests")):
+                    found.add(os.path.relpath(os.path.join(folder, name), root).replace(os.sep, "/"))
+    return found
+
+
+def test_network_permission_declared_exactly_because_code_uses_it():
+    permissions = _manifest().get("permissions", {})
+    assert _network_modules() == {"geo/online.py"}  # only the optional lookup touches the network
+    assert "network" in permissions
+    assert 0 < len(permissions["network"]) <= 64
+    assert set(permissions) == {"network"}  # no file, clipboard or other permission without code that needs it
