@@ -1,0 +1,148 @@
+"""Tests for skyscape.sky.driver: settings to sky moment, events, timelapse span, readouts. Runs only under Blender."""
+
+import types
+from datetime import UTC, date, datetime, timedelta
+
+import pytest
+
+bpy = pytest.importorskip("bpy")
+
+from skyscape.astro.events import solar_events  # isort: skip
+from skyscape.astro.sun import sun_position  # isort: skip
+from skyscape.astro.timeutil import julian_day  # isort: skip
+from skyscape.geo.tz import get_tz  # isort: skip
+from skyscape.sky import driver  # isort: skip
+
+pytestmark = pytest.mark.blender
+
+
+def make_settings(**over):
+    """A stand-in with the property group's attributes: Seattle, 21 June 2026, noon."""
+    values = {
+        "place_name": "Seattle", "latitude_deg": 47.6062, "longitude_deg": -122.3321, "elevation_m": 56.0, "timezone": "America/Los_Angeles",
+        "year": 2026, "month": 6, "day": 21, "hour12": 12, "minute": 0, "meridiem": "PM", "time_mode": "clock",
+        "condition": 0.35, "seed": 1, "lock_condition": False, "lock_wind": False, "lock_layers": False, "lock_haze": False, "sky_state_json": "",
+        "use_wind_override": False, "wind_speed_ms": 8.0, "wind_direction_deg": 270.0,
+        "use_visibility_override": False, "visibility_km": 40.0, "use_haze_override": False, "haze": 0.2,
+        "use_sun_strength": False, "sun_strength_w_m2": 900.0, "use_sun_color": False, "sun_color_k": 5800.0, "use_sun_angle": False, "sun_angle_deg": 0.53,
+        "north_offset_deg": 0.0, "show_compass": True, "quality": "draft",
+        "tl_preset": "sunrise_to_sunset", "tl_start_hour": 6.0, "tl_end_hour": 20.0, "tl_pacing": "linear_time",
+    }
+    values.update(over)
+    return types.SimpleNamespace(**values)
+
+
+def test_clock_time_converts_with_daylight_saving():
+    summer = driver.moment_utc(make_settings())
+    winter = driver.moment_utc(make_settings(month=12))
+    assert summer == datetime(2026, 6, 21, 19, 0, tzinfo=UTC)  # PDT, UTC-7
+    assert winter == datetime(2026, 12, 21, 20, 0, tzinfo=UTC)  # PST, UTC-8
+
+
+def test_twelve_hour_fields_midnight_and_noon():
+    assert driver.clock_hours(make_settings(hour12=12, meridiem="AM")) == 0.0
+    assert driver.clock_hours(make_settings(hour12=12, meridiem="PM")) == 12.0
+    assert driver.clock_hours(make_settings(hour12=1, minute=30, meridiem="PM")) == 13.5
+
+
+def test_solar_mode_puts_the_sun_due_south_at_solar_noon():
+    s = make_settings(time_mode="solar")
+    pos = sun_position(julian_day(driver.moment_utc(s)), s.latitude_deg, s.longitude_deg)
+    assert abs(pos.azimuth_deg - 180.0) < 0.5
+
+
+def test_day_past_month_end_is_clamped_not_an_error():
+    assert driver.settings_date(make_settings(month=2, day=31)) == date(2026, 2, 28)
+
+
+def test_set_local_time_round_trips_the_fields():
+    s = make_settings()
+    driver.set_local_time(s, datetime(2026, 3, 4, 7, 5, 31))
+    assert (s.year, s.month, s.day, s.hour12, s.minute, s.meridiem) == (2026, 3, 4, 7, 6, "AM")  # rounded to the minute
+    driver.set_local_time(s, datetime(2026, 3, 4, 0, 10))
+    assert (s.hour12, s.meridiem) == (12, "AM")
+
+
+def test_event_time_matches_the_solar_events_table():
+    s = make_settings()
+    expected = solar_events(date(2026, 6, 21), s.latitude_deg, s.longitude_deg, get_tz(s.timezone))
+    assert driver.event_time(s, "sunset") == expected.sunset
+    assert driver.event_time(s, "golden_hour_evening") == expected.golden_hour_evening_start
+    assert driver.event_time(s, "civil_dawn") == expected.civil_dawn
+
+
+def test_every_listed_event_resolves_without_raising():
+    s = make_settings()
+    for ident, _label, _desc in driver.EVENT_ITEMS:
+        driver.event_time(s, ident)  # None is allowed (does not occur), an exception is not
+
+
+def test_event_that_does_not_occur_is_none_with_a_reason():
+    s = make_settings(place_name="Longyearbyen", latitude_deg=78.2232, longitude_deg=15.6267, timezone="Arctic/Longyearbyen")
+    assert driver.event_time(s, "sunset") is None
+    assert "polar day" in driver.no_event_message(s, "sunset")
+
+
+def test_yearly_events_look_forward_from_the_chosen_moment():
+    s = make_settings()
+    solstice = driver.event_time(s, "december_solstice")
+    assert solstice.month == 12 and solstice.day in (21, 22)
+    assert driver.event_time(s, "full_moon") > driver.moment_utc(s)
+
+
+def test_timelapse_sunrise_to_sunset_spans_the_day():
+    s = make_settings()
+    spec = driver.timelapse_spec(s, 1, 250)
+    ev = driver.solar_events_for(s)
+    assert spec.start_utc == ev.sunrise.astimezone(UTC) and spec.end_utc == ev.sunset.astimezone(UTC)
+    assert (spec.frame_start, spec.frame_end, spec.pacing) == (1, 250, "linear_time")
+
+
+def test_timelapse_dusk_to_dawn_ends_the_next_morning():
+    spec = driver.timelapse_spec(make_settings(tl_preset="dusk_to_dawn"), 1, 100)
+    assert timedelta(hours=6) < spec.end_utc - spec.start_utc < timedelta(hours=12)
+
+
+def test_timelapse_with_missing_event_is_none():
+    s = make_settings(latitude_deg=78.2232, longitude_deg=15.6267, timezone="Arctic/Longyearbyen")
+    assert driver.timelapse_spec(s, 1, 100) is None
+
+
+def test_state_json_round_trips_and_bad_text_is_none():
+    s = make_settings(condition=0.7)
+    state = driver.current_state(s)
+    assert driver.state_from_json(driver.state_to_json(state)) == state
+    assert driver.state_from_json("not json") is None
+    assert driver.state_from_json("") is None
+
+
+def test_overrides_apply_on_top_of_the_stored_state():
+    s = make_settings(condition=0.7, use_wind_override=True, wind_speed_ms=3.0, wind_direction_deg=90.0, use_visibility_override=True, visibility_km=12.0)
+    state = driver.effective_state(s)
+    assert state.visibility_km == 12.0
+    assert state.layers and all(layer.wind_speed_ms == 3.0 and layer.wind_direction_deg == 90.0 for layer in state.layers)
+    assert driver.current_state(s).visibility_km != 12.0  # the stored state is untouched
+
+
+def test_regenerate_with_a_lock_keeps_the_locked_group():
+    s = make_settings(condition=0.7)
+    driver.regenerate_state(s)
+    before = driver.current_state(s)
+    s.seed, s.lock_layers = 999, True
+    driver.regenerate_state(s)
+    assert driver.current_state(s).layers == before.layers
+
+
+def test_place_readout_lines():
+    lines = driver.place_readout(make_settings())
+    assert lines[0] == "Seattle" and "47.6062" in lines[1] and "N" in lines[1] and "W" in lines[1]
+    assert "56 m" in lines[2] and "America/Los_Angeles" in lines[3] and "PDT" in lines[3]
+    assert "Unknown time zone" in driver.place_readout(make_settings(timezone="Nowhere/Land"))[3]
+
+
+def test_day_readout_normal_and_polar():
+    assert "Day length" in " ".join(driver.day_readout(make_settings()))
+    polar = make_settings(latitude_deg=78.2232, longitude_deg=15.6267, timezone="Arctic/Longyearbyen")
+    assert driver.day_readout(polar) == ["Polar day: the sun does not set"]
+    night = make_settings(latitude_deg=78.2232, longitude_deg=15.6267, timezone="Arctic/Longyearbyen", month=12)
+    assert driver.day_readout(night) == ["Polar night: the sun does not rise"]

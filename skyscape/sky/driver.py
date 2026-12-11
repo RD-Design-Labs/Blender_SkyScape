@@ -1,0 +1,412 @@
+"""Turns the user's SkyScape settings into the sky: place and time to sun, moon, stars, light, clouds and shadows.
+
+``settings`` is any object with the attributes of ``properties.SkyScapeSettings`` (the real property group, or a
+stand-in in tests). Units: degrees, metres, W/m2, kelvin, seconds; radians only inside the node and light modules.
+
+Three levels of work, from cheap to costly:
+
+* ``update_sky_time``: moves the sun, moon, stars, clouds, shadow and lamp for a moment. Never touches node topology.
+* ``build_sky``: rebuilds the world nodes, clouds and shadow plane (condition, seed, overrides, quality, elevation).
+* ``regenerate_state``: redraws the stored cloud layers from the seed, honouring the locks.
+"""
+
+import calendar
+import dataclasses
+import json
+import math
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, timedelta, tzinfo
+
+from ..astro.coords import horizontal_to_direction
+from ..astro.events import SolarEvents, solar_events
+from ..astro.milkyway import core_elevation_deg, milky_way_core_window
+from ..astro.moon import MoonEvents, is_supermoon, moon_events, moon_position, next_phase
+from ..astro.planets import planet_positions
+from ..astro.seasons import SEASONS, next_season
+from ..astro.solartime import solar_to_utc
+from ..astro.stars import sky_rotation_matrix
+from ..astro.sun import sun_position
+from ..astro.timeutil import julian_day
+from ..geo.tz import get_tz, local_to_utc, offset_label
+from ..timeline import TimelapseSpec
+from .cloud_nodes import build_clouds, update_clouds_time
+from .cloudmodel import CloudLayer, Locks, SkyState, build_sky_state, effective_cloud_cover
+from .lighting import SunLight, kelvin_to_rgb, sun_light
+from .scene_setup import SkyHandle
+from .shadow_plane import build_shadow_plane, update_shadow_plane
+from .sun_light import SunOverrides, apply_sun_light
+from .world_nodes import build_world, update_world_time
+
+# (identifier, label, description) for the Event preset menu; ``event_time`` resolves each.
+EVENT_ITEMS: tuple[tuple[str, str, str], ...] = (
+    ("astro_dawn", "Astronomical dawn", "Sun at -18 degrees, rising"),
+    ("nautical_dawn", "Nautical dawn", "Sun at -12 degrees, rising"),
+    ("blue_hour_morning", "Blue hour (morning)", "Sun at -8 degrees, rising"),
+    ("civil_dawn", "Civil dawn", "Sun at -6 degrees, rising"),
+    ("golden_hour_morning", "Golden hour (morning)", "Sun at -4 degrees, rising: the start of golden light"),
+    ("sunrise", "Sunrise", "Upper limb on the horizon"),
+    ("solar_noon", "Solar noon", "Sun highest in the sky"),
+    ("golden_hour_evening", "Golden hour (evening)", "Sun at +6 degrees, setting: the start of golden light"),
+    ("sunset", "Sunset", "Upper limb on the horizon"),
+    ("civil_dusk", "Civil dusk", "Sun at -6 degrees, setting"),
+    ("blue_hour_evening", "Blue hour (evening)", "Sun at -4 degrees, setting: the start of blue light"),
+    ("nautical_dusk", "Nautical dusk", "Sun at -12 degrees, setting"),
+    ("astro_dusk", "Astronomical dusk", "Sun at -18 degrees, setting"),
+    ("solar_midnight", "Solar midnight", "Sun lowest below the horizon"),
+    ("moonrise", "Moonrise", "Moon rising on this date"),
+    ("moon_transit", "Moon transit", "Moon highest on this date"),
+    ("moonset", "Moonset", "Moon setting on this date"),
+    ("milky_way_core", "Milky Way core (best time)", "Peak of the galactic centre's darkest-sky window this night"),
+    ("march_equinox", "March equinox", "Next one after the current date"),
+    ("june_solstice", "June solstice", "Next one after the current date"),
+    ("september_equinox", "September equinox", "Next one after the current date"),
+    ("december_solstice", "December solstice", "Next one after the current date"),
+    ("full_moon", "Next full moon", "Next full moon after the current date"),
+    ("new_moon", "Next new moon", "Next new moon after the current date"),
+    ("supermoon", "Next supermoon", "Next full moon closer than 360,000 km"),
+)
+
+# Events that come straight from a field of SolarEvents.
+_SOLAR_FIELDS = {
+    "astro_dawn": "astro_dawn", "nautical_dawn": "nautical_dawn", "blue_hour_morning": "blue_hour_morning_start",
+    "civil_dawn": "civil_dawn", "golden_hour_morning": "golden_hour_morning_start", "sunrise": "sunrise",
+    "solar_noon": "solar_noon", "golden_hour_evening": "golden_hour_evening_start", "sunset": "sunset",
+    "civil_dusk": "civil_dusk", "blue_hour_evening": "golden_hour_evening_end", "nautical_dusk": "nautical_dusk",
+    "astro_dusk": "astro_dusk", "solar_midnight": "solar_midnight",
+}
+_MOON_FIELDS = {"moonrise": "moonrise", "moonset": "moonset", "moon_transit": "transit"}
+
+
+@dataclass(frozen=True)
+class SkyFrame:
+    """Everything the sky needs for one moment."""
+
+    utc: datetime
+    sun_direction: tuple[float, float, float]
+    moon_direction: tuple[float, float, float]
+    sky_rotation: tuple[tuple[float, float, float], ...]
+    planets: dict
+    sun_elevation_deg: float  # true (no refraction)
+    light: SunLight
+    simulated_seconds: float  # the cloud wind and evolution clock
+
+
+# ---------------------------------------------------------------- place and time
+
+
+def zone(settings) -> tzinfo:
+    """The place's time zone; an unknown name falls back to UTC (the panel flags it)."""
+    try:
+        return get_tz(settings.timezone)
+    except KeyError:
+        return UTC
+
+
+def zone_is_known(settings) -> bool:
+    try:
+        get_tz(settings.timezone)
+    except KeyError:
+        return False
+    return True
+
+
+def settings_date(settings) -> date:
+    """The chosen calendar date; a day past the end of the month is clamped to its last day."""
+    year = min(max(int(settings.year), 1), 9998)
+    month = min(max(int(settings.month), 1), 12)
+    day = min(max(int(settings.day), 1), calendar.monthrange(year, month)[1])
+    return date(year, month, day)
+
+
+def clock_hours(settings) -> float:
+    """The chosen time of day in decimal hours, 0 to 24, from the 12-hour fields."""
+    hour = int(settings.hour12) % 12 + (12 if settings.meridiem == "PM" else 0)
+    return hour + int(settings.minute) / 60.0
+
+
+def local_naive(settings) -> datetime:
+    day = settings_date(settings)
+    hour = int(clock_hours(settings))
+    return datetime(day.year, day.month, day.day, hour, int(settings.minute))
+
+
+def moment_utc(settings) -> datetime:
+    """The chosen moment as UTC: clock time in the place's zone, or solar time at the place's longitude."""
+    if settings.time_mode == "solar":
+        return solar_to_utc(settings_date(settings), clock_hours(settings), float(settings.longitude_deg))
+    return local_to_utc(local_naive(settings), zone(settings))
+
+
+def manual_simulated_seconds(settings) -> float:
+    """Cloud clock for a manually chosen time: seconds since local midnight of the chosen date (keeps shader floats small)."""
+    return clock_hours(settings) * 3600.0
+
+
+def set_local_time(settings, local: datetime) -> None:
+    """Write an aware or naive local datetime into the date and 12-hour time fields (rounded to the minute)."""
+    local = (local + timedelta(seconds=30)).replace(second=0, microsecond=0)
+    settings.year, settings.month, settings.day = local.year, local.month, local.day
+    settings.hour12 = local.hour % 12 or 12
+    settings.minute = local.minute
+    settings.meridiem = "PM" if local.hour >= 12 else "AM"
+
+
+# ---------------------------------------------------------------- sky state (clouds, haze, locks)
+
+
+def _layer_dict(layer: CloudLayer) -> dict:
+    return dataclasses.asdict(layer)
+
+
+def state_to_json(state: SkyState) -> str:
+    return json.dumps(
+        {"condition": state.condition, "visibility_km": state.visibility_km, "haze": state.haze,
+         "layers": [_layer_dict(layer) for layer in state.layers]}
+    )
+
+
+def state_from_json(text: str) -> SkyState | None:
+    """The stored state, or ``None`` if the text is empty or unreadable."""
+    try:
+        data = json.loads(text)
+        return SkyState(
+            condition=float(data["condition"]),
+            layers=tuple(CloudLayer(**layer) for layer in data["layers"]),
+            visibility_km=float(data["visibility_km"]),
+            haze=float(data["haze"]),
+        )
+    except (ValueError, TypeError, KeyError):
+        return None
+
+
+def locks_of(settings) -> Locks:
+    return Locks(condition=settings.lock_condition, wind=settings.lock_wind, layers=settings.lock_layers, haze=settings.lock_haze)
+
+
+def current_state(settings) -> SkyState:
+    """The stored cloud state, or the one the condition and seed give when none is stored yet."""
+    stored = state_from_json(settings.sky_state_json)
+    return stored if stored is not None else build_sky_state(float(settings.condition), int(settings.seed))
+
+
+def regenerate_state(settings) -> SkyState:
+    """Redraw the cloud state from condition and seed, keeping whatever the locks hold from the previous state."""
+    previous = current_state(settings)
+    state = build_sky_state(float(settings.condition), int(settings.seed), locks_of(settings), previous)
+    settings.sky_state_json = state_to_json(state)
+    return state
+
+
+def effective_state(settings) -> SkyState:
+    """The stored state with the Advanced overrides (wind, visibility, haze) applied on top."""
+    state = current_state(settings)
+    layers = state.layers
+    if settings.use_wind_override:
+        layers = tuple(
+            dataclasses.replace(layer, wind_speed_ms=float(settings.wind_speed_ms), wind_direction_deg=float(settings.wind_direction_deg))
+            for layer in layers
+        )
+    return dataclasses.replace(
+        state,
+        layers=layers,
+        visibility_km=float(settings.visibility_km) if settings.use_visibility_override else state.visibility_km,
+        haze=float(settings.haze) if settings.use_haze_override else state.haze,
+    )
+
+
+def sun_overrides(settings) -> SunOverrides:
+    return SunOverrides(
+        strength_w_m2=float(settings.sun_strength_w_m2) if settings.use_sun_strength else None,
+        color_rgb=kelvin_to_rgb(float(settings.sun_color_k)) if settings.use_sun_color else None,
+        angle_deg=float(settings.sun_angle_deg) if settings.use_sun_angle else None,
+    )
+
+
+# ---------------------------------------------------------------- one moment of sky
+
+
+def compute_frame(settings, utc: datetime, simulated_seconds: float | None = None, state: SkyState | None = None) -> SkyFrame:
+    """Sun, moon, stars, planets and light for ``utc`` at the settings' place."""
+    lat, lon, north = float(settings.latitude_deg), float(settings.longitude_deg), float(settings.north_offset_deg)
+    jd = julian_day(utc)
+    sun = sun_position(jd, lat, lon)
+    true_sun_elevation = sun_position(jd, lat, lon, refraction=False).elevation_deg
+    moon = moon_position(jd, lat, lon)
+    planets = {
+        name: (horizontal_to_direction(p.azimuth_deg, p.elevation_deg, north), p.magnitude)
+        for name, p in planet_positions(jd, lat, lon).items()
+        if p.elevation_deg > -2.0
+    }
+    state = state if state is not None else effective_state(settings)
+    light = sun_light(true_sun_elevation, effective_cloud_cover(state), float(settings.elevation_m), state.visibility_km)
+    return SkyFrame(
+        utc=utc,
+        sun_direction=horizontal_to_direction(sun.azimuth_deg, sun.elevation_deg, north),
+        moon_direction=horizontal_to_direction(moon.azimuth_deg, moon.elevation_deg, north),
+        sky_rotation=sky_rotation_matrix(jd, lat, lon, north),
+        planets=planets,
+        sun_elevation_deg=true_sun_elevation,
+        light=light,
+        simulated_seconds=manual_simulated_seconds(settings) if simulated_seconds is None else simulated_seconds,
+    )
+
+
+def update_sky_time(handle: SkyHandle, settings, utc: datetime | None = None, simulated_seconds: float | None = None) -> SkyFrame | None:
+    """Move everything the sky draws to a moment (default: the chosen time). No node is added or removed."""
+    if handle.world is None:
+        return None
+    state = effective_state(settings)
+    frame = compute_frame(settings, moment_utc(settings) if utc is None else utc, simulated_seconds, state)
+    update_world_time(handle.world, frame.sun_direction, frame.moon_direction, frame.sky_rotation, frame.planets)
+    update_clouds_time(handle.world, frame.simulated_seconds, frame.sun_direction)
+    if handle.shadow_plane is not None:
+        update_shadow_plane(handle, frame.simulated_seconds, frame.sun_direction)
+    if handle.sun is not None:
+        apply_sun_light(handle.sun, frame.light, frame.sun_direction, sun_overrides(settings))
+    if handle.compass is not None:
+        handle.compass.rotation_euler = (0.0, 0.0, -math.radians(float(settings.north_offset_deg)))
+        handle.compass.hide_viewport = not settings.show_compass
+    return frame
+
+
+def build_sky(handle: SkyHandle, settings) -> bool:
+    """(Re)build the world, clouds and shadow plane from the settings, then place everything for the chosen time."""
+    if handle.world is None:
+        return False
+    state, quality = effective_state(settings), settings.quality
+    build_world(handle.world, state, quality, altitude_m=float(settings.elevation_m))
+    build_clouds(handle.world, state.layers, quality)
+    if handle.shadow_plane is not None:
+        build_shadow_plane(handle, state.layers, quality)
+    update_sky_time(handle, settings)
+    return True
+
+
+# ---------------------------------------------------------------- events
+
+
+def solar_events_for(settings) -> SolarEvents:
+    return solar_events(settings_date(settings), float(settings.latitude_deg), float(settings.longitude_deg), zone(settings))
+
+
+def moon_events_for(settings) -> MoonEvents:
+    return moon_events(settings_date(settings), float(settings.latitude_deg), float(settings.longitude_deg), zone(settings))
+
+
+def event_time(settings, name: str) -> datetime | None:
+    """Aware local datetime of event ``name`` for the settings' place and date, or ``None`` when it does not occur.
+
+    Daily events use the chosen date; yearly and lunar ones are the next after the chosen moment.
+    """
+    tz = zone(settings)
+    if name in _SOLAR_FIELDS:
+        return getattr(solar_events_for(settings), _SOLAR_FIELDS[name])
+    if name in _MOON_FIELDS:
+        return getattr(moon_events_for(settings), _MOON_FIELDS[name])
+    if name == "milky_way_core":
+        window = milky_way_core_window(settings_date(settings), float(settings.latitude_deg), float(settings.longitude_deg), tz)
+        return None if window is None else _peak_core_time(settings, window)
+    now = moment_utc(settings)
+    if name in SEASONS:
+        return next_season(now, name).astimezone(tz)
+    if name in ("full_moon", "new_moon"):
+        return next_phase(now, "full" if name == "full_moon" else "new").astimezone(tz)
+    if name == "supermoon":
+        after = now
+        for _ in range(40):  # a supermoon turns up within about a year (13 full moons), allow generous slack
+            full = next_phase(after, "full")
+            if is_supermoon(full):
+                return full.astimezone(tz)
+            after = full
+        return None
+    raise KeyError(f"unknown event {name!r}")
+
+
+def _peak_core_time(settings, window) -> datetime:
+    """Moment of highest galactic-centre elevation inside the window."""
+    lat, lon = float(settings.latitude_deg), float(settings.longitude_deg)
+    best, best_t = -91.0, window.start
+    t = window.start
+    while t <= window.end:
+        e = core_elevation_deg(julian_day(t), lat, lon)
+        if e > best:
+            best, best_t = e, t
+        t += timedelta(minutes=5)
+    return best_t.astimezone(zone(settings))
+
+
+def no_event_message(settings, name: str) -> str:
+    """A sentence for an event that does not occur, naming the likely reason."""
+    label = next((lab for ident, lab, _ in EVENT_ITEMS if ident == name), name)
+    status = solar_events_for(settings).status
+    if status == "polar_day":
+        reason = "the sun does not set on this date at this latitude (polar day)"
+    elif status == "polar_night":
+        reason = "the sun does not rise on this date at this latitude (polar night)"
+    elif name in _MOON_FIELDS:
+        reason = "the moon has no such event on this date"
+    else:
+        reason = "the sun does not reach that depth or height on this date at this latitude"
+    return f"{label} does not occur: {reason}."
+
+
+# ---------------------------------------------------------------- timelapse
+
+
+def timelapse_spec(settings, frame_start: int, frame_end: int) -> TimelapseSpec | None:
+    """The timelapse the settings describe over the given frames, or ``None`` if its start or end event does not occur."""
+    tz = zone(settings)
+    day = settings_date(settings)
+    events = solar_events_for(settings)
+    if settings.tl_preset == "sunrise_to_sunset":
+        start, end = events.sunrise, events.sunset
+    elif settings.tl_preset == "dusk_to_dawn":
+        next_day = solar_events(day + timedelta(days=1), float(settings.latitude_deg), float(settings.longitude_deg), tz)
+        start, end = events.sunset, next_day.sunrise
+    else:  # custom: local hours of the chosen date; an end hour past 24 runs into the next day
+        midnight = datetime(day.year, day.month, day.day)
+        start = local_to_utc(midnight + timedelta(hours=float(settings.tl_start_hour)), tz)
+        end = local_to_utc(midnight + timedelta(hours=float(settings.tl_end_hour)), tz)
+    if start is None or end is None or end <= start:
+        return None
+    return TimelapseSpec(start.astimezone(UTC), end.astimezone(UTC), int(frame_start), int(frame_end), settings.tl_pacing)
+
+
+# ---------------------------------------------------------------- readouts for the panels
+
+
+def place_readout(settings) -> list[str]:
+    """Lines for the Place panel: name, latitude/longitude, elevation, time zone with its current offset."""
+    lat, lon = float(settings.latitude_deg), float(settings.longitude_deg)
+    lines = [
+        settings.place_name or "Unnamed place",
+        f"{abs(lat):.4f}° {'N' if lat >= 0 else 'S'}, {abs(lon):.4f}° {'E' if lon >= 0 else 'W'}",
+        f"Elevation {float(settings.elevation_m):.0f} m",
+    ]
+    if zone_is_known(settings):
+        local = moment_utc(settings).astimezone(zone(settings))
+        lines.append(f"{settings.timezone}, {offset_label(local)}")
+    else:
+        lines.append(f"Unknown time zone '{settings.timezone}': using UTC")
+    return lines
+
+
+def clock_text(dt: datetime) -> str:
+    """12-hour clock text such as ``6:05 AM``."""
+    return dt.strftime("%I:%M %p").lstrip("0")
+
+
+def day_readout(settings) -> list[str]:
+    """Lines for the Time panel: sunrise, sunset and day length, or Polar day / Polar night."""
+    events = solar_events_for(settings)
+    if events.status == "polar_day":
+        return ["Polar day: the sun does not set"]
+    if events.status == "polar_night":
+        return ["Polar night: the sun does not rise"]
+    lines = []
+    if events.sunrise and events.sunset:
+        lines.append(f"Sunrise {clock_text(events.sunrise)}   Sunset {clock_text(events.sunset)}")
+    if events.day_length_hours is not None:
+        hours, minutes = divmod(round(events.day_length_hours * 60), 60)
+        lines.append(f"Day length {hours} h {minutes:02d} min")
+    return lines

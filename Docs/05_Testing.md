@@ -97,3 +97,11 @@ shadow crosses the whole scene, back to normal at frame 5. At tree scale (12 m) 
 on the trunk" shows as a whole-scene light dip passing through rather than a sharp edge sweeping across; the effect is real but subtle at this coverage.
 **Looked at and measured by Claude only; visual sign-off is the owner's.** Exposure: a physical-scale sun lamp (about 125 at 950 W/m2) over-exposes at the default,
 so these renders use -1.5; an exposure helper belongs to the UI task.
+
+## Visual check: Task 18 sidebar (2026-12-11)
+
+`Docs/renders/task18/panel.png`: a separate Blender GUI process (not the owner's live session) opened on an empty scratch `.blend`, add-on registered from the
+checkout, sky created, SkyScape tab clicked with `--enable-event-simulate`, area captured with `screen.screenshot_area` (script: `scratch/ui_shot.py`, git-ignored).
+It matches the S5.9 sketch: Create/Update Sky and Remove, Place (search, Map, online, paste, readout), Time (Clock/Solar, date, 12-hour time, Event Presets,
+sunrise/sunset/day length, collapsed Timelapse), Sky (condition slider with coverage name, seed and randomize, four locks, quality) and a collapsed Advanced.
+Not captured: the five Advanced sub-panels opened (they are exercised by the draw smoke tests). **Looked at by Claude only; sign-off is the owner's.**

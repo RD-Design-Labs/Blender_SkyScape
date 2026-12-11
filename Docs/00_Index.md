@@ -3,7 +3,7 @@
 ## Active threads
 | Thread | Doc | Status |
 |--------|-----|--------|
-| v1 implementation | `superpowers/plans/2026-12-11-skyscape-implementation.md` | Tasks 0-17 done (Background Set works; time/coords; sun position; solar events; time zones and DST; moon; planets; stars, sky rotation, Milky Way; offline cities; online lookup, coordinate paste; sun light model; sky condition; timeline; sky scene create/remove; world shader: Nishita atmosphere, stars, Milky Way, moon with phase, planets; cloud layers with lit form, wind and evolution; derived sun lamp and moving cloud-shadow plane), Task 18 next |
+| v1 implementation | `superpowers/plans/2026-12-11-skyscape-implementation.md` | Tasks 0-18 done (Background Set works; time/coords; sun position; solar events; time zones and DST; moon; planets; stars, sky rotation, Milky Way; offline cities; online lookup, coordinate paste; sun light model; sky condition; timeline; sky scene create/remove; world shader: Nishita atmosphere, stars, Milky Way, moon with phase, planets; cloud layers with lit form, wind and evolution; derived sun lamp and moving cloud-shadow plane; settings, operators and sidebar panels), Task 19 next |
 
 ## Documents
 | File | What it is |
@@ -19,11 +19,13 @@
 skyscape/                 the extension (zip root for Blender Extensions)
   constants.py           OWNED_PROP, NAME_PREFIX, role and scene-mode names, owned_name(), pure Python
   timeline.py             frame to simulated UTC (linear time, linear shadow angle, dwell) and the linear wind clock, pure Python
-  __init__.py             register/unregister only
+  __init__.py             register/unregister (properties, operators, panels)
+  properties.py           (bpy) SkyScapeSettings on Scene.skyscape, update callbacks, quiet(), found_places; operators.py (bpy) create/remove sky, search, online, paste, map, event, randomize, timelapse; panels.py (bpy) sidebar: Place, Time (+Timelapse), Sky, Advanced (5 sub-panels)
   astro/                  pure-Python astronomy: timeutil.py (JD, delta T, sidereal), coords.py, sun.py (apparent sun, refraction),
                           solartime.py (equation of time, solar time), events.py (dawn to dusk, polar status),
                           moon.py (Meeus ch. 47 position, phase, rise/set, supermoon, illuminance),
                           planets.py (Venus, Mars, Jupiter, Saturn: JPL elements, apparent place, magnitude),
+                          seasons.py (equinoxes and solstices),
                           stars.py (catalog loader, sky rotation matrix with precession), milkyway.py (core viewing window)
   geo/                    tz.py (bundled IANA zones, DST resolution, offset labels), cities.py (offline GeoNames search, nearest),
                           online.py (optional Open-Meteo lookup, OnlineError), coords_text.py (paste parser)
@@ -32,6 +34,7 @@ skyscape/                 the extension (zip root for Blender Extensions)
                           cloud_nodes.py (bpy: build_clouds, update_clouds_time; shared density group + a group per cloud kind),
                           sun_light.py (bpy: apply_sun_light, SunOverrides, SUN_ENERGY_PER_W_M2 calibration), shadow_plane.py (bpy: build/update the cloud-shadow plane)
                           night_math.py (night factor, star brightness and colour, pure), nodebuilder.py (tagged node helper)
+                          driver.py (bpy: settings to sky: moment_utc, compute_frame, update_sky_time, build_sky, events, timelapse_spec, readouts)
                           cloudmodel.py (Sky Condition to layers, seeded, locks, effective_cloud_cover), pure Python
   data/zoneinfo/          compiled IANA zone files (VERSION inside), built by scripts/bundle_zoneinfo.py
   data/cities.csv.gz      6,369 GeoNames cities (100k+ people and capitals), built by scripts/build_city_db.py

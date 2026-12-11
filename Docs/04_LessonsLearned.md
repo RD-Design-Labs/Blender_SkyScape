@@ -188,3 +188,12 @@ Cloud shadows: a plane with Mix(Transparent, Diffuse) whose alpha is the cloud d
 clip_end is 1 km (a plane at cloud height is clipped, so every "is it visible" probe reads black: set clip_end large); the default material has view-dependent
 specular, use a plain diffuse for ground in tests; test ground must be wider than the footprint (cloud features are about 1 km); `scene.view_layers[0].update()`
 not `bpy.context.view_layer.update()` for a non-active scene. `remove_sky` now also removes owned materials.
+
+## [ui] Properties, operators and panels (2026-12-11)
+`self.report({'ERROR'}, ...)` makes `bpy.ops.x()` RAISE RuntimeError for a script caller (tests included): report user-fixable failures as WARNING and return
+CANCELLED. Property `update` callbacks fire for every write, so an operator that sets several properties wraps them in `properties.quiet()` and updates once.
+A `PropertyGroup` on a non-active scene: `settings.id_data` is the scene. `bpy.context.temp_override(scene=scene)` makes operators act on a scratch scene in
+background tests. Draw tests need no window: call `Panel.draw(SimpleNamespace(layout=FakeLayout()), context)`. `Region.active_panel_category` is read-only;
+to screenshot a sidebar tab run a GUI Blender with `--enable-event-simulate`, open a `.blend` file (that skips the splash), and `Window.event_simulate` a click on
+the tab, then `screen.screenshot_area` from a timer. Enum items from a callback must stay referenced (module-level list) or the strings corrupt.
+The low-accuracy Meeus sun puts equinoxes and solstices within 10 minutes of the published instants (0.01 degree is up to 14 minutes of time).

@@ -48,3 +48,30 @@ def pytest_collection_modifyitems(config, items):
 def pytest_terminal_summary(terminalreporter, exitstatus, config):
     if not HAS_BPY:
         terminalreporter.write_sep("=", "INCOMPLETE RUN: no bpy, Blender tests skipped", red=True)
+
+
+if HAS_BPY:
+
+    @pytest.fixture
+    def addon():
+        """SkyScape registered for the test, unregistered afterwards."""
+        import skyscape
+
+        skyscape.register()
+        yield skyscape
+        skyscape.unregister()
+
+    @pytest.fixture
+    def ui_scene(addon):
+        """A fresh scene made active for operators, with its sky (if any) removed afterwards."""
+        import types
+
+        from skyscape.sky.scene_setup import find_owned, remove_sky
+
+        scene = bpy.data.scenes.new("UI test scene")
+        with bpy.context.temp_override(scene=scene):
+            yield scene
+        context = types.SimpleNamespace(scene=scene, window=None)
+        if find_owned(context) is not None:
+            remove_sky(context)
+        bpy.data.scenes.remove(scene)
