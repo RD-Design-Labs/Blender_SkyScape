@@ -25,7 +25,7 @@ import bpy
 from ..constants import OWNED_PROP, Quality, owned_name
 from .cloudmodel import CloudLayer
 from .lighting import sun_light
-from .nodebuilder import NodeBuilder
+from .nodebuilder import NodeBuilder, set_value
 
 MAX_SUN_SAMPLES = 6
 SUN_SAMPLES: dict[str, int] = {"draft": 1, "standard": 3, "high": 6}
@@ -319,17 +319,16 @@ def update_clouds_time(world: "bpy.types.World", simulated_seconds: float, sun_d
     elevation = math.degrees(math.asin(min(max(z, -1.0), 1.0)))
     sun = nodes[owned_name("Cloud Sun Direction")]
     for axis, value in zip("XYZ", sun_direction, strict=True):
-        sun.inputs[axis].default_value = value
+        set_value(sun.inputs[axis], value)
     light = sun_light(elevation, 0.0)
     beam = min(light.irradiance_w_m2 / 1000.0, 1.2) * SUN_GAIN
     r, g, bl = light.rgb
-    nodes[owned_name("Cloud Sun Colour")].outputs[0].default_value = (r * beam, g * beam, bl * beam, 1.0)
-    for node in nodes:
-        if not (node.get(OWNED_PROP) and node.bl_idname == "ShaderNodeGroup" and node.name.startswith(CLOUD_PREFIX + "Layer ")):
-            continue
-        idx = node.name[len(CLOUD_PREFIX + "Layer ") :]
+    set_value(nodes[owned_name("Cloud Sun Colour")].outputs[0], (r * beam, g * beam, bl * beam, 1.0))
+    idx = 0
+    while (node := nodes.get(owned_name(f"Cloud Layer {idx}"))) is not None:  # layer nodes are numbered from 0 with no gaps
         to_x, to_y = _wind_to_vector(node["skyscape_wind_speed_ms"], node["skyscape_wind_from_deg"])
         wind = nodes[owned_name(f"Cloud Layer {idx} Wind Offset")]
-        wind.inputs["X"].default_value = to_x * simulated_seconds
-        wind.inputs["Y"].default_value = to_y * simulated_seconds
-        nodes[owned_name(f"Cloud Layer {idx} Evolution")].outputs[0].default_value = simulated_seconds / EVOLUTION_SECONDS
+        set_value(wind.inputs["X"], to_x * simulated_seconds)
+        set_value(wind.inputs["Y"], to_y * simulated_seconds)
+        set_value(nodes[owned_name(f"Cloud Layer {idx} Evolution")].outputs[0], simulated_seconds / EVOLUTION_SECONDS)
+        idx += 1

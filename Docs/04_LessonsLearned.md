@@ -197,3 +197,12 @@ background tests. Draw tests need no window: call `Panel.draw(SimpleNamespace(la
 to screenshot a sidebar tab run a GUI Blender with `--enable-event-simulate`, open a `.blend` file (that skips the splash), and `Window.event_simulate` a click on
 the tab, then `screen.screenshot_area` from a timer. Enum items from a callback must stay referenced (module-level list) or the strings corrupt.
 The low-accuracy Meeus sun puts equinoxes and solstices within 10 minutes of the published instants (0.01 degree is up to 14 minutes of time).
+
+## [handlers] Frame handler, file reload, undo and cost (2026-12-11)
+Handlers must be `@persistent` or Blender drops them on file load; register by removing any earlier copy with the same name and module first, so a reload never
+doubles them. Generated images (the baked star map) come back blank from a saved file: `load_post` re-bakes by rebuilding every sky. `bpy.ops.ed.undo` has no
+context under `--background` (poll fails): `scripts/check_undo_gui.py` runs it in a GUI Blender (with `ed.undo_push` after the step, or redo has nothing to go to);
+result: undo removes the sky with no orphan, redo restores identical counts, one handler. COST: every `default_value` write into the 118-node world tree costs
+about 0.27 ms (Blender re-propagates the whole tree on each socket write; a 1-node tree is 0.01 ms), so about 40 writes a frame is about 15 ms. `set_value` skips
+unchanged writes; the rest (sun, moon, pole, celestial matrix, planet and cloud vectors written per axis) can shrink by holding vectors in RGB nodes (one write
+instead of three) or by reusing nodes. The Meeus moon age search (24 evaluations) is now cached per lunation. Keyframing the 12-hour time fields works (ints, LINEAR).

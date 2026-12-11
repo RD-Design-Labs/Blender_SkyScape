@@ -3,7 +3,7 @@
 ## Active threads
 | Thread | Doc | Status |
 |--------|-----|--------|
-| v1 implementation | `superpowers/plans/2026-12-11-skyscape-implementation.md` | Tasks 0-18 done (Background Set works; time/coords; sun position; solar events; time zones and DST; moon; planets; stars, sky rotation, Milky Way; offline cities; online lookup, coordinate paste; sun light model; sky condition; timeline; sky scene create/remove; world shader: Nishita atmosphere, stars, Milky Way, moon with phase, planets; cloud layers with lit form, wind and evolution; derived sun lamp and moving cloud-shadow plane; settings, operators and sidebar panels), Task 19 next |
+| v1 implementation | `superpowers/plans/2026-12-11-skyscape-implementation.md` | Tasks 0-19 done (Background Set works; time/coords; sun position; solar events; time zones and DST; moon; planets; stars, sky rotation, Milky Way; offline cities; online lookup, coordinate paste; sun light model; sky condition; timeline; sky scene create/remove; world shader: Nishita atmosphere, stars, Milky Way, moon with phase, planets; cloud layers with lit form, wind and evolution; derived sun lamp and moving cloud-shadow plane; settings, operators and sidebar panels), frame handler, persistence and timelapse drive; Task 20 next |
 
 ## Documents
 | File | What it is |
@@ -20,6 +20,7 @@ skyscape/                 the extension (zip root for Blender Extensions)
   constants.py           OWNED_PROP, NAME_PREFIX, role and scene-mode names, owned_name(), pure Python
   timeline.py             frame to simulated UTC (linear time, linear shadow angle, dwell) and the linear wind clock, pure Python
   __init__.py             register/unregister (properties, operators, panels)
+  handlers.py             (bpy) persistent frame_change_post (timelapse or manual/keyframed time) and load_post (rebuild skies, re-bake star map) handlers, registered once
   properties.py           (bpy) SkyScapeSettings on Scene.skyscape, update callbacks, quiet(), found_places; operators.py (bpy) create/remove sky, search, online, paste, map, event, randomize, timelapse; panels.py (bpy) sidebar: Place, Time (+Timelapse), Sky, Advanced (5 sub-panels)
   astro/                  pure-Python astronomy: timeutil.py (JD, delta T, sidereal), coords.py, sun.py (apparent sun, refraction),
                           solartime.py (equation of time, solar time), events.py (dawn to dusk, polar status),

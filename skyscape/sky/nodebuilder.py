@@ -49,3 +49,15 @@ class NodeBuilder:
             self.link(val, socket)
         else:
             socket.default_value = val
+
+
+def set_value(socket, value) -> None:
+    """Write a socket default only when it differs: per-frame updates mostly rewrite identical values, and an RNA write
+    (which tags the depsgraph) costs far more than the read that avoids it."""
+    current = socket.default_value
+    try:
+        same = all(abs(a - b) < 1e-9 for a, b in zip(current, value, strict=True))
+    except TypeError:
+        same = abs(current - value) < 1e-9
+    if not same:
+        socket.default_value = value

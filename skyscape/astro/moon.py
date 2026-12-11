@@ -210,8 +210,20 @@ def next_phase(after: datetime, phase: Literal["new", "full"]) -> datetime:
     return _from_jd(_phase_jd(0.0 if phase == "new" else 180.0, julian_day(after)))
 
 
+_MIN_LUNATION_DAYS = 29.2  # the shortest new-moon to new-moon gap is about 29.27 days
+_last_new_cache: list[float] = []  # [new moon jd]: the answer holds for any later date within a lunation
+
+
 def _last_new_moon_jd(jd_ut: float) -> float:
     """Julian day of the most recent new moon at or before ``jd_ut``."""
+    if _last_new_cache and _last_new_cache[0] <= jd_ut < _last_new_cache[0] + _MIN_LUNATION_DAYS:
+        return _last_new_cache[0]  # per-frame callers move a little each time: skip the 24-evaluation search
+    found = _search_last_new_moon_jd(jd_ut)
+    _last_new_cache[:] = [found]
+    return found
+
+
+def _search_last_new_moon_jd(jd_ut: float) -> float:
     new = _phase_jd(0.0, jd_ut - 29.9)
     while True:
         following = _phase_jd(0.0, new + 1.0)

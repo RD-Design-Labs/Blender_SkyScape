@@ -337,9 +337,9 @@ Mapping (S5.5): clear/few gives thin cirrus plus small cumulus; scattered/broken
 
 **Interfaces:** Produces `frame_change_handler(scene)` (computes simulated time via `time_at_frame` when timelapse is on, else uses the manual time property, then calls the update functions of Tasks 15-17; does nothing for scenes without a SkyScape sky), `load_post_handler(_)` (re-seeds caches such as the baked star image after file load), and registration in `register()`/`unregister()` that never leaves a duplicate handler.
 
-- [ ] **Step 1: Tests.** `test_handler_registered_once_after_double_register`; `test_scene_without_sky_is_untouched_by_handler`; `test_timelapse_frames_produce_expected_sun_directions` (frame_start, mid, frame_end against Task 3); `test_manual_time_keyframe_drives_sun` (keyframe the time property at two frames, check an in-between frame); `test_save_and_reload_round_trip` (save to `scratch/`, reopen, sky still correct, handler present, no duplicates); `test_undo_does_not_orphan_or_duplicate_owned_datablocks`; `test_playback_of_100_frames_stays_under_5_ms_per_update_in_python` (update cost excluding render).
-- [ ] **Step 2:** Run, expect FAIL; implement; run, expect PASS; negative control: register the handler twice and confirm the duplicate test goes red.
-- [ ] **Step 3:** Commit `feat: frame handler, persistence and timelapse drive`.
+- [x] **Step 1: Tests.** `test_handler_registered_once_after_double_register`; `test_scene_without_sky_is_untouched_by_handler`; `test_timelapse_frames_produce_expected_sun_directions` (frame_start, mid, frame_end against Task 3); `test_manual_time_keyframe_drives_sun` (keyframe the time property at two frames, check an in-between frame); `test_save_and_reload_round_trip` (save to `scratch/`, reopen, sky still correct, handler present, no duplicates); `test_undo_does_not_orphan_or_duplicate_owned_datablocks`; `test_playback_of_100_frames_stays_under_5_ms_per_update_in_python` (update cost excluding render).
+- [x] **Step 2:** Run, expect FAIL; implement; run, expect PASS; negative control: register the handler twice and confirm the duplicate test goes red.
+- [x] **Step 3:** Commit `feat: frame handler, persistence and timelapse drive`.
 
 ---
 
