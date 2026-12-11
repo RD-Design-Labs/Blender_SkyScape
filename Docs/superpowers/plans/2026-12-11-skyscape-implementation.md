@@ -93,11 +93,11 @@ Decides S5.2's default. Throwaway, labelled as such; keep only the recorded resu
 - `equatorial_to_horizontal(ra_deg, dec_deg, jd_ut, lat_deg, lon_deg) -> tuple[float, float]` returning `(azimuth_deg, elevation_deg)`, azimuth from north, clockwise
 - `horizontal_to_direction(azimuth_deg, elevation_deg, north_offset_deg=0.0) -> tuple[float, float, float]`: Blender axes (+Y north when offset is 0, +X east, +Z up), unit vector
 
-- [ ] **Step 1: Tests.** `test_julian_day_j2000`: `julian_day(datetime(2000,1,1,12,tzinfo=UTC)) == 2451545.0`. `test_julian_day_rejects_naive`. `test_gmst_known`: GMST at J2000 is 280.46061837° (+/-1e-6, published constant). `test_delta_t_2026_is_about_69s` (+/-2 s). `test_horizontal_zenith`: object at dec = lat with hour angle 0 gives elevation 90° (+/-1e-6). `test_direction_axes`: az 0 el 0 -> (0,1,0); az 90 el 0 -> (1,0,0); el 90 -> (0,0,1); `north_offset_deg=90` rotates az 0 to (+/-1,0,0) per the rotation sign you choose, documented in the docstring.
-- [ ] **Step 2:** Run `python -m pytest tests/test_timeutil.py tests/test_coords.py -q`; expect FAIL (modules missing).
-- [ ] **Step 3:** Implement the five functions with the signatures above; Meeus ch. 7, 12 formulas.
-- [ ] **Step 4:** Rerun; expect PASS. Negative control: change the GMST constant by 0.01 and confirm `test_gmst_known` goes red, then revert.
-- [ ] **Step 5:** `python -m ruff check .`; commit `feat: time and coordinate utilities`.
+- [x] **Step 1: Tests.** `test_julian_day_j2000`: `julian_day(datetime(2000,1,1,12,tzinfo=UTC)) == 2451545.0`. `test_julian_day_rejects_naive`. `test_gmst_known`: GMST at J2000 is 280.46061837° (+/-1e-6, published constant). `test_delta_t_2026_is_about_69s` (+/-2 s). `test_horizontal_zenith`: object at dec = lat with hour angle 0 gives elevation 90° (+/-1e-6). `test_direction_axes`: az 0 el 0 -> (0,1,0); az 90 el 0 -> (1,0,0); el 90 -> (0,0,1); `north_offset_deg=90` rotates az 0 to (+/-1,0,0) per the rotation sign you choose, documented in the docstring.
+- [x] **Step 2:** Run `python -m pytest tests/test_timeutil.py tests/test_coords.py -q`; expect FAIL (modules missing).
+- [x] **Step 3:** Implement the five functions with the signatures above; Meeus ch. 7, 12 formulas.
+- [x] **Step 4:** Rerun; expect PASS. Negative control: change the GMST constant by 0.01 and confirm `test_gmst_known` goes red, then revert.
+- [x] **Step 5:** `python -m ruff check .`; commit `feat: time and coordinate utilities`.
 
 ---
 
