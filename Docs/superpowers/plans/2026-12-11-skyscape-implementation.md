@@ -285,10 +285,10 @@ Mapping (S5.5): clear/few gives thin cirrus plus small cumulus; scattered/broken
 
 **Interfaces:** Consumes Tasks 8, 11. Produces `build_world(world, state: SkyState, quality: Quality) -> None` (rebuilds only nodes tagged `skyscape_owned`; leaves the node tree structure documented in the docstring) and `update_world_time(world, sun_direction, moon_direction, sky_rotation, planets) -> None` (cheap per-frame update of driver-free input values: sun and moon directions, celestial rotation, planet directions and magnitudes, moon phase). The atmosphere uses Blender's Nishita sky node with sun elevation/rotation, altitude and air/dust/ozone from the state; night adds the star texture (baked once from `stars.bin` to a celestial-sphere float image), the Milky Way texture, moon disc with phase, and planet points, blended in by sun elevation.
 
-- [ ] **Step 1: Tests.** `test_world_has_expected_tagged_nodes`; `test_update_changes_only_input_values_not_topology` (node count and link count unchanged); `test_night_layer_fades_with_sun_elevation` (night contribution zero at +10°, full at -18°); `test_star_texture_bakes_once_and_is_cached`; `test_world_renders_without_error_in_eevee_and_cycles` (64x64, mean luminance finite and greater than zero by day).
-- [ ] **Step 2:** Run, expect FAIL; implement; run, expect PASS; negative control: unlink the night mix and confirm the fade test goes red.
-- [ ] **Step 3:** Render a day, golden hour, blue hour, and night frame; read the PNGs and compare with reference photos (record in `Docs/05_Testing.md`). Visual sign-off belongs to the owner.
-- [ ] **Step 4:** Commit `feat: world shader with atmosphere and night sky`.
+- [x] **Step 1: Tests.** `test_world_has_expected_tagged_nodes`; `test_update_changes_only_input_values_not_topology` (node count and link count unchanged); `test_night_layer_fades_with_sun_elevation` (night contribution zero at +10°, full at -18°); `test_star_texture_bakes_once_and_is_cached`; `test_world_renders_without_error_in_eevee_and_cycles` (64x64, mean luminance finite and greater than zero by day).
+- [x] **Step 2:** Run, expect FAIL; implement; run, expect PASS; negative control: unlink the night mix and confirm the fade test goes red.
+- [x] **Step 3:** Render a day, golden hour, blue hour, and night frame; read the PNGs and compare with reference photos (record in `Docs/05_Testing.md`). Visual sign-off belongs to the owner.
+- [x] **Step 4:** Commit `feat: world shader with atmosphere and night sky`.
 
 ---
 

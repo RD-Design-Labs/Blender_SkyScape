@@ -1,0 +1,128 @@
+"""The World shader: Nishita atmosphere plus the night sky, built from a ``SkyState`` and updated per frame. Needs bpy.
+
+Node tree (every node tagged ``skyscape_owned``, named ``SkyScape <Name>``)::
+
+    Texture Coordinate -> Atmosphere (Nishita Sky) -> Night Mix (ADD, factor Night Factor) -> Moon Add -> Background -> Output
+                          Texture Coordinate -> Celestial X/Y/Z -> Celestial Vector -> Stars, Milky Way, planets -> Night Colour -/
+                          Texture Coordinate -> Moon (disc shaded by Sun Direction and Moon Direction) -/
+
+``build_world`` rebuilds the owned nodes only; ``update_world_time`` changes input values only (Nishita sun angles,
+Night Factor, the Sun/Moon/planet direction vectors and the nine rotation numbers), never nodes or links.
+All directions are unit vectors in Blender world axes. The Nishita sun disc is on so the sun is visible; Task 17
+decides how the Sun light and that disc share the lighting.
+"""
+
+import math
+from collections.abc import Mapping
+
+import bpy
+
+from ..constants import OWNED_PROP, Quality
+from .cloudmodel import SkyState
+from .night_math import night_factor, star_peak, sun_elevation_deg
+from .night_nodes import PLANET_COLORS, PLANET_MAX_RADIANCE, build_night
+from .nodebuilder import NodeBuilder
+
+Vec3 = tuple[float, float, float]
+Matrix3 = tuple[Vec3, Vec3, Vec3]
+
+REFERENCE_VISIBILITY_KM = 23.0  # Nishita aerosol density 1.0 is a typical clear day
+AEROSOL_RANGE = (0.2, 12.0)
+
+
+def aerosol_density(visibility_km: float) -> float:
+    """Nishita ``aerosol_density`` for a meteorological visibility: proportional to extinction (Koschmieder, 3.9 / V)."""
+    return min(max(REFERENCE_VISIBILITY_KM / max(visibility_km, 0.1), AEROSOL_RANGE[0]), AEROSOL_RANGE[1])
+
+
+def _sun_rotation_rad(direction: Vec3) -> float:
+    """Nishita ``sun_rotation`` for a sun direction: its azimuth clockwise from +Y (0 puts the sun on +Y, 90 degrees on +X;
+    measured by rendering, the node's ``sun_direction`` property does not reflect it for the Nishita types)."""
+    return math.atan2(direction[0], direction[1])
+
+
+def build_world(world: "bpy.types.World", state: SkyState, quality: Quality, altitude_m: float = 0.0) -> None:
+    """(Re)build the SkyScape nodes of ``world`` from ``state``. Nodes without the ``skyscape_owned`` tag are left alone,
+    except in a world SkyScape owns itself, where Blender's untouched default nodes are dropped too.
+
+    ``altitude_m`` is the observer's height above sea level (Nishita ``altitude``, 0 to 60 km).
+    """
+    tree = world.node_tree
+    if tree is None:
+        world.use_nodes = True
+        tree = world.node_tree
+    owned_world = bool(world.get(OWNED_PROP))
+    for node in list(tree.nodes):
+        if node.get(OWNED_PROP) or (owned_world and node.bl_idname in ("ShaderNodeOutputWorld", "ShaderNodeBackground")):
+            tree.nodes.remove(node)
+
+    b = NodeBuilder(tree)
+    coord = b.add("ShaderNodeTexCoord", "View Direction", 0)
+    direction = coord.outputs["Generated"]  # in a world shader this is the unit view direction
+
+    sky = b.add(
+        "ShaderNodeTexSky",
+        "Atmosphere",
+        1,
+        sky_type="SINGLE_SCATTERING" if quality == "draft" else "MULTIPLE_SCATTERING",
+        sun_disc=True,
+        altitude=min(max(altitude_m, 0.0), 60000.0),
+        air_density=1.0,
+        aerosol_density=aerosol_density(state.visibility_km),
+        ozone_density=1.0,
+    )
+    # the Nishita types read the ray direction themselves (no Vector socket)
+
+    night_colour, moon_colour = build_night(b, direction, quality)
+    factor = b.add("ShaderNodeValue", "Night Factor", 9)
+    factor.outputs[0].default_value = 0.0
+    mix = b.add("ShaderNodeMix", "Night Mix", 10, data_type="RGBA", blend_type="ADD")
+    b.link(factor.outputs[0], mix.inputs["Factor"])
+    b.link(sky.outputs["Color"], mix.inputs[6])
+    b.link(night_colour, mix.inputs[7])
+    moon = b.add("ShaderNodeMix", "Moon Add", 16, data_type="RGBA", blend_type="ADD")
+    moon.inputs["Factor"].default_value = 1.0
+    b.link(mix.outputs[2], moon.inputs[6])
+    b.link(moon_colour, moon.inputs[7])
+
+    bg = b.add("ShaderNodeBackground", "Background", 17)
+    b.link(moon.outputs[2], bg.inputs["Color"])
+    out = b.add("ShaderNodeOutputWorld", "Output", 18, is_active_output=True)
+    b.link(bg.outputs[0], out.inputs["Surface"])
+
+
+def _n(world: "bpy.types.World", name: str):
+    return world.node_tree.nodes[f"SkyScape {name}"]
+
+
+def update_world_time(
+    world: "bpy.types.World",
+    sun_direction: Vec3,
+    moon_direction: Vec3,
+    sky_rotation: Matrix3,
+    planets: Mapping[str, tuple[Vec3, float]],
+) -> None:
+    """Cheap per-frame update of input values on a world made by ``build_world``; the topology never changes.
+
+    ``sky_rotation`` is ``stars.sky_rotation_matrix`` (celestial to world axes); ``planets`` maps names in
+    ``PLANET_COLORS`` to (world direction, apparent magnitude); planets not given are hidden. The moon's phase needs
+    no input: the disc is shaded from the sun and moon directions.
+    """
+    z = sun_direction[2]
+    sky = _n(world, "Atmosphere")
+    sky.sun_elevation = math.asin(min(max(z, -1.0), 1.0))
+    sky.sun_rotation = _sun_rotation_rad(sun_direction)
+    _n(world, "Night Factor").outputs[0].default_value = night_factor(sun_elevation_deg(z))
+    for name, vec in (("Sun Direction", sun_direction), ("Moon Direction", moon_direction)):
+        node = _n(world, name)
+        for axis, value in zip("XYZ", vec, strict=True):
+            node.inputs[axis].default_value = value
+    for j, axis in enumerate("XYZ"):  # celestial component j = sum over i of R[i][j] * world[i]: the matrix columns
+        _n(world, f"Celestial {axis}").inputs[1].default_value = tuple(sky_rotation[i][j] for i in range(3))
+    for name in PLANET_COLORS:
+        title = name.capitalize()
+        direction, magnitude = planets.get(name, ((0.0, 0.0, -1.0), None))
+        for axis, value in zip("XYZ", direction, strict=True):
+            _n(world, f"{title} Direction").inputs[axis].default_value = value
+        strength = 0.0 if magnitude is None else min(star_peak(magnitude), PLANET_MAX_RADIANCE)
+        _n(world, f"{title} Strength").outputs[0].default_value = strength

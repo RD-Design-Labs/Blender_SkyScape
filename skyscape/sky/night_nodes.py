@@ -1,0 +1,212 @@
+"""Night half of the World shader: stars, Milky Way, moon disc with phase, planets. Needs bpy.
+
+Everything lives in the celestial frame or is computed from directions, so the per-frame update only changes
+input values (``world_nodes.update_world_time``), never the node tree.
+
+Star map convention (also the one of ``data/milkyway.jpg``, checked in ``tests/test_world_nodes.py``): an
+equirectangular map in J2000 celestial coordinates with RA 0 h in the middle and RA increasing to the left, which
+is exactly what Blender's Environment Texture produces for the vector (cos dec cos ra, cos dec sin ra, sin dec).
+"""
+
+import math
+import os
+
+import bpy
+import numpy as np
+
+from ..astro.stars import load_catalog
+from ..constants import OWNED_PROP, Quality, owned_name
+from .night_math import bv_to_rgb, star_peak, star_sigma_px
+from .nodebuilder import NodeBuilder
+
+MILKYWAY_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "milkyway.jpg")
+STAR_MAP_SIZE: dict[str, tuple[int, int]] = {"draft": (2048, 1024), "standard": (4096, 2048), "high": (4096, 2048)}
+
+MILKY_WAY_GAIN = 0.35  # the map's linear value times this is radiance in the world shader's scale
+MOON_GAIN = 2.0
+MOON_ANGULAR_RADIUS_DEG = 0.2666  # mean apparent radius
+PLANET_SIGMA_DEG = 0.06
+PLANET_MAX_RADIANCE = 25.0
+PLANET_COLORS = {"venus": (1.0, 0.97, 0.9), "mars": (1.0, 0.55, 0.35), "jupiter": (1.0, 0.92, 0.8), "saturn": (1.0, 0.88, 0.62)}
+
+BAKE_COUNT = 0  # how many times the star map was baked in this session (tests read it)
+_baked_ptr: dict[str, int] = {}
+
+
+def forget_star_image() -> None:
+    """Drop the cached star map (the next ``star_image`` call bakes again). For tests and size changes."""
+    global _baked_ptr
+    _baked_ptr = {}
+    image = bpy.data.images.get(owned_name("Star Map"))
+    if image is not None and image.get(OWNED_PROP):
+        bpy.data.images.remove(image)
+
+
+def _bake_star_pixels(width: int, height: int) -> np.ndarray:
+    cat = load_catalog()
+    img = np.zeros((height, width, 3), dtype=np.float32)
+    for ra, dec, mag, bv in zip(cat.ra_deg, cat.dec_deg, cat.magnitude, cat.bv, strict=True):
+        sigma = max(star_sigma_px(mag) * width / 4096.0, 0.6)  # the sigma helper is in pixels of a 4096-wide map
+        radius = math.ceil(3.0 * sigma)
+        cx = (0.5 - ra / 360.0) * width - 0.5
+        cy = (0.5 + dec / 180.0) * height - 0.5
+        x0, y0 = round(cx), round(cy)
+        ys = np.arange(y0 - radius, y0 + radius + 1)
+        keep = (ys >= 0) & (ys < height)
+        ys = ys[keep]
+        xs = np.arange(x0 - radius, x0 + radius + 1)
+        gy = np.exp(-((ys - cy) ** 2) / (2.0 * sigma**2))
+        gx = np.exp(-((xs - cx) ** 2) / (2.0 * sigma**2))
+        weight = (star_peak(mag) * gy[:, None] * gx[None, :]).astype(np.float32)
+        rgb = np.asarray(bv_to_rgb(bv), dtype=np.float32)
+        img[ys[:, None], (xs % width)[None, :]] += weight[:, :, None] * rgb[None, None, :]
+    return img
+
+
+def star_image(quality: Quality) -> "bpy.types.Image":
+    """The baked celestial star map (float, Non-Color), made once per session and reused by every world."""
+    global BAKE_COUNT
+    width, height = STAR_MAP_SIZE[quality]
+    name = owned_name("Star Map")
+    image = bpy.data.images.get(name)
+    if image is not None and image.get(OWNED_PROP) and tuple(image.size) == (width, height):
+        if _baked_ptr.get(name) == image.as_pointer():
+            return image
+    else:
+        if image is not None and image.get(OWNED_PROP):
+            bpy.data.images.remove(image)
+        image = bpy.data.images.new(name, width, height, alpha=False, float_buffer=True, is_data=True)
+        image[OWNED_PROP] = True
+    image.colorspace_settings.name = "Non-Color"  # before the pixels: changing it afterwards regenerates (blanks) the image
+    rgb = _bake_star_pixels(width, height)
+    rgba = np.ones((height, width, 4), dtype=np.float32)
+    rgba[:, :, :3] = rgb
+    image.pixels.foreach_set(rgba.ravel())
+    image.update()
+    BAKE_COUNT += 1
+    _baked_ptr[name] = image.as_pointer()
+    return image
+
+
+def milky_way_image() -> "bpy.types.Image":
+    """The bundled Milky Way map, loaded once and packed so a saved .blend does not depend on the add-on's path."""
+    name = owned_name("Milky Way Map")
+    image = bpy.data.images.get(name)
+    if image is not None and image.get(OWNED_PROP):
+        return image
+    image = bpy.data.images.load(MILKYWAY_PATH)
+    image.name = name
+    image[OWNED_PROP] = True
+    image.pack()
+    return image
+
+
+def build_night(b: NodeBuilder, direction, quality: Quality):
+    """Add the night nodes; ``direction`` is the socket carrying the world-space view direction.
+
+    Returns the socket of the night radiance (stars, Milky Way, planets) and the socket of the moon radiance.
+    Input values live on: ``Celestial X/Y/Z`` (dot with the rotation matrix columns), ``Sun Direction`` and
+    ``Moon Direction`` (Combine XYZ), and per planet ``<Name> Direction`` (Combine XYZ) and ``<Name> Strength`` (Value).
+    """
+    # World direction -> celestial (J2000) direction: three dot products with the columns of the rotation matrix.
+    cel = [
+        b.vmath(f"Celestial {axis}", "DOT_PRODUCT", direction, tuple(1.0 if axis == k else 0.0 for k in "XYZ"), col=2)
+        for axis in "XYZ"
+    ]
+    cvec = b.add("ShaderNodeCombineXYZ", "Celestial Vector", 3)
+    for axis, node in zip("XYZ", cel, strict=True):
+        b.link(node.outputs["Value"], cvec.inputs[axis])
+
+    interp = "Linear" if quality == "draft" else "Cubic"
+    stars = b.add("ShaderNodeTexEnvironment", "Stars", 4, image=star_image(quality), interpolation=interp)
+    b.link(cvec.outputs[0], stars.inputs["Vector"])
+    mw = b.add("ShaderNodeTexEnvironment", "Milky Way", 4, image=milky_way_image(), interpolation="Linear")
+    b.link(cvec.outputs[0], mw.inputs["Vector"])
+    mw_gain = b.vmath("Milky Way Gain", "SCALE", mw.outputs["Color"], col=5, scale=MILKY_WAY_GAIN)
+    total = b.vmath("Stars Plus Milky Way", "ADD", stars.outputs["Color"], mw_gain.outputs[0], col=6)
+
+    for name in PLANET_COLORS:
+        total = _add_planet(b, direction, name, total)
+
+    mask = _horizon_mask(b, direction)
+    night = b.vmath("Night Colour", "SCALE", total.outputs[0], col=8, scale=None)
+    b.link(mask, night.inputs["Scale"])
+    moon = _build_moon(b, direction, mask)
+    return night.outputs[0], moon
+
+
+def _horizon_mask(b: NodeBuilder, direction):
+    sep = b.add("ShaderNodeSeparateXYZ", "View Components", 2)
+    b.link(direction, sep.inputs[0])
+    m = b.math("Horizon Mask", "MULTIPLY", sep.outputs["Z"], 80.0, col=3, clamp=True)
+    return m.outputs[0]
+
+
+def _add_planet(b: NodeBuilder, direction, name: str, total):
+    title = name.capitalize()
+    pdir = b.add("ShaderNodeCombineXYZ", f"{title} Direction", 5)
+    pdir.inputs["Z"].default_value = -1.0  # below the horizon until the first update
+    strength = b.add("ShaderNodeValue", f"{title} Strength", 5)
+    strength.outputs[0].default_value = 0.0
+    diff = b.vmath(f"{title} Offset", "SUBTRACT", direction, pdir.outputs[0], col=6)
+    dist = b.vmath(f"{title} Distance", "LENGTH", diff.outputs[0], col=6)
+    sig = math.radians(PLANET_SIGMA_DEG)
+    sq = b.math(f"{title} Distance Squared", "MULTIPLY", dist.outputs["Value"], dist.outputs["Value"], col=6)
+    expo = b.math(f"{title} Falloff Exponent", "MULTIPLY", sq.outputs[0], -1.0 / (2.0 * sig * sig), col=6)
+    glow = b.math(f"{title} Glow", "EXPONENT", expo.outputs[0], col=6)
+    amp = b.math(f"{title} Amplitude", "MULTIPLY", glow.outputs[0], strength.outputs[0], col=7)
+    col = b.vmath(f"{title} Colour", "SCALE", PLANET_COLORS[name], col=7)
+    b.link(amp.outputs[0], col.inputs["Scale"])
+    return b.vmath(f"With {title}", "ADD", total.outputs[0], col.outputs[0], col=7)
+
+
+def _build_moon(b: NodeBuilder, w, mask):
+    """Moon disc: a sphere shaded by the real sun direction (Lommel-Seeliger), so phase and limb come from geometry."""
+    sin_r = math.sin(math.radians(MOON_ANGULAR_RADIUS_DEG))
+    mdir = b.add("ShaderNodeCombineXYZ", "Moon Direction", 1)
+    mdir.inputs["Z"].default_value = -1.0
+    sdir = b.add("ShaderNodeCombineXYZ", "Sun Direction", 1)
+    sdir.inputs["Z"].default_value = -1.0
+
+    cos_t = b.vmath("Moon Cosine", "DOT_PRODUCT", w, mdir.outputs[0], col=3)
+    along = b.vmath("Moon Along", "SCALE", mdir.outputs[0], col=3)
+    b.link(cos_t.outputs["Value"], along.inputs["Scale"])
+    off = b.vmath("Moon Offset", "SUBTRACT", w, along.outputs[0], col=4)
+    off_len = b.vmath("Moon Offset Length", "LENGTH", off.outputs[0], col=4)
+    r = b.math("Moon Radius Fraction", "DIVIDE", off_len.outputs["Value"], sin_r, col=5)
+    front = b.math("Moon In Front", "GREATER_THAN", cos_t.outputs["Value"], 0.0, col=5)
+    edge = b.add("ShaderNodeMapRange", "Moon Edge", 6, clamp=True)
+    edge.inputs["From Min"].default_value = 1.0
+    edge.inputs["From Max"].default_value = 0.8
+    b.link(r.outputs[0], edge.inputs["Value"])
+    disc = b.math("Moon Disc", "MULTIPLY", edge.outputs["Result"], front.outputs[0], col=7)
+
+    r2 = b.math("Moon R Squared", "MULTIPLY", r.outputs[0], r.outputs[0], col=6)
+    rest = b.math("Moon Depth Squared", "SUBTRACT", 1.0, r2.outputs[0], col=6, clamp=True)
+    mu = b.math("Moon Viewing Cosine", "SQRT", rest.outputs[0], col=7)
+    side = b.vmath("Moon Surface Sideways", "SCALE", off.outputs[0], col=6, scale=1.0 / sin_r)
+    back = b.vmath("Moon Surface Toward Us", "SCALE", mdir.outputs[0], col=8)
+    neg_mu = b.math("Moon Minus Mu", "MULTIPLY", mu.outputs[0], -1.0, col=8)
+    b.link(neg_mu.outputs[0], back.inputs["Scale"])
+    normal = b.vmath("Moon Normal", "ADD", side.outputs[0], back.outputs[0], col=9)
+
+    mu0_raw = b.vmath("Moon Sun Cosine", "DOT_PRODUCT", normal.outputs[0], sdir.outputs[0], col=10)
+    mu0 = b.math("Moon Lit", "MAXIMUM", mu0_raw.outputs["Value"], 0.0, col=10)
+    denom = b.math("Moon Reflectance Denominator", "ADD", mu0.outputs[0], mu.outputs[0], col=11)
+    denom_safe = b.math("Moon Denominator Safe", "MAXIMUM", denom.outputs[0], 1e-4, col=11)
+    refl = b.math("Moon Reflectance", "DIVIDE", mu0.outputs[0], denom_safe.outputs[0], col=12)
+
+    noise = b.add("ShaderNodeTexNoise", "Moon Maria", 10, noise_dimensions="3D", noise_type="FBM")
+    noise.inputs["Scale"].default_value = 2.5
+    noise.inputs["Detail"].default_value = 6.0
+    b.link(normal.outputs[0], noise.inputs["Vector"])
+    maria = b.add("ShaderNodeMapRange", "Moon Maria Contrast", 11)
+    maria.inputs["To Min"].default_value = 0.55
+    maria.inputs["To Max"].default_value = 1.0
+    b.link(noise.outputs["Fac"], maria.inputs["Value"])
+    lit = b.math("Moon Lit Albedo", "MULTIPLY", refl.outputs[0], maria.outputs["Result"], col=13)
+    with_shine = b.math("Moon With Earthshine", "ADD", lit.outputs[0], 0.01, col=13)
+    amp = b.math("Moon Amplitude", "MULTIPLY", with_shine.outputs[0], disc.outputs[0], col=14)
+    amp_g = b.math("Moon Gain", "MULTIPLY", amp.outputs[0], MOON_GAIN, col=14)
+    visible = b.math("Moon Above Horizon", "MULTIPLY", amp_g.outputs[0], mask, col=15)
+    return b.vmath("Moon Colour", "SCALE", (0.95, 0.92, 0.86), col=15, scale=visible.outputs[0]).outputs[0]
