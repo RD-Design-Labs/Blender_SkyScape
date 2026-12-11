@@ -73,3 +73,12 @@ Against PyEphem over 66 place/instant rows: Venus 0.010 deg, Mars 0.011, Jupiter
 by under 0.002 deg, so it is the element fit, not a missing term. Saturn's test limit is therefore 0.12 deg (plan: 0.1);
 invisible in a render (a fifth of the moon's width). Accuracy degrades slowly after 2050. Magnitudes (worst 0.27)
 omit Saturn's ring-longitude term.
+
+## [data] Star catalog and Milky Way sources (2026-12-11)
+CDS's own ftp paths for V/50 return 404 now; the same `bsc5.dat.gz` (590 KB, 9,110 rows, 14 without position, so 9,096 stars)
+is on the Harvard CfA mirror (http only: the https certificate does not match). Fixed-width columns (1-based): J2000 RA
+76-83, Dec 84-90, V 103-107, B-V 110-114. `stars.bin` is 142 KiB. NASA SVS 4851 publishes star maps as 36 MB+ EXR; the only
+small file is `starmap_2020_4k_print.jpg`, 1024x512 (43 KB, celestial coordinates), so that is what ships. It is low
+resolution (0.35 deg per pixel) and has bright stars baked in; Task 15 must verify its orientation (RA direction, centre
+at RA 0 or 12h) and decide whether to upscale or swap in a larger Milky Way-only texture. J2000 vectors need precession
+to the date (0.36 deg after 26 years): `sky_rotation_matrix` includes it, and the star test goes red without it.

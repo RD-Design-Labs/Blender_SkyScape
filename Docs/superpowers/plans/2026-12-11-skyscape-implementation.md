@@ -186,9 +186,9 @@ Decides S5.2's default. Throwaway, labelled as such; keep only the recorded resu
 - `star_horizontal(catalog, jd_ut, lat_deg, lon_deg)` is not needed: the shader rotates a fixed celestial-sphere texture. Produce instead `sky_rotation_matrix(jd_ut: float, lat_deg: float, lon_deg: float, north_offset_deg: float = 0.0) -> tuple[tuple[float, ...], ...]` (3x3, celestial-to-Blender-world)
 - `MilkyWayWindow(start: datetime, end: datetime, core_peak_elevation_deg: float)` and `milky_way_core_window(day: date, lat_deg: float, lon_deg: float, tz: tzinfo) -> MilkyWayWindow | None` (None when the core never gets above 10° elevation during astronomical night)
 
-- [ ] **Step 1: Tests.** `test_catalog_size_and_licence_note`: 8,000 to 10,000 stars, `stars.bin` under 400 KB. `test_sirius_present`: brightest star magnitude within 0.1 of -1.46 at RA about 101.29°, Dec about -16.72°. `test_rotation_matrix_is_orthonormal` (determinant 1 +/-1e-9). `test_polaris_stays_put_in_the_north`: Polaris elevation is within 1° of the latitude at 47.6°N for any hour. `test_milky_way_core_summer_seattle` has a window in July and `None` in December. `test_milky_way_window_only_in_astronomical_night`. `test_total_bundled_data_under_budget`: sum of `skyscape/data` under 10 MB (a failing check means stop and ask, per the constraint).
-- [ ] **Step 2:** Run, expect FAIL; implement the build script, loader, rotation matrix and finder; run, expect PASS; negative control: transpose the rotation matrix and confirm the Polaris test goes red.
-- [ ] **Step 3:** Commit `feat: star catalog, sky rotation and Milky Way finder`.
+- [x] **Step 1: Tests.** `test_catalog_size_and_licence_note`: 8,000 to 10,000 stars, `stars.bin` under 400 KB. `test_sirius_present`: brightest star magnitude within 0.1 of -1.46 at RA about 101.29°, Dec about -16.72°. `test_rotation_matrix_is_orthonormal` (determinant 1 +/-1e-9). `test_polaris_stays_put_in_the_north`: Polaris elevation is within 1° of the latitude at 47.6°N for any hour. `test_milky_way_core_summer_seattle` has a window in July and `None` in December. `test_milky_way_window_only_in_astronomical_night`. `test_total_bundled_data_under_budget`: sum of `skyscape/data` under 10 MB (a failing check means stop and ask, per the constraint).
+- [x] **Step 2:** Run, expect FAIL; implement the build script, loader, rotation matrix and finder; run, expect PASS; negative control: transpose the rotation matrix and confirm the Polaris test goes red.
+- [x] **Step 3:** Commit `feat: star catalog, sky rotation and Milky Way finder`.
 
 ---
 
