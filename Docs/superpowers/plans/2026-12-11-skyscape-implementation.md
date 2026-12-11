@@ -142,10 +142,10 @@ Decides S5.2's default. Throwaway, labelled as such; keep only the recorded resu
 - `local_to_utc(local_naive: datetime, tz: tzinfo) -> datetime`: nonexistent local times (spring-forward gap) move forward by the gap; ambiguous times (fall-back overlap) resolve to the first occurrence
 - `offset_label(dt: datetime) -> str`, e.g. `"UTC-8 (PST)"`, `"UTC+5:30 (IST)"`
 
-- [ ] **Step 1: Tests.** `test_gap_resolves_forward`: `America/Los_Angeles` 2026-03-08 02:30 local -> UTC 10:30 (i.e. 03:30 PDT). `test_overlap_picks_first`: 2026-11-01 01:30 -> 08:30 UTC (PDT). `test_half_hour_zone`: `Asia/Kolkata` is +5:30 and `offset_label` prints `UTC+5:30`. `test_date_line_neighbours`: `Pacific/Auckland` and `Pacific/Kiritimati` (+14) convert correctly across the date. `test_unknown_zone_message`. `test_works_without_system_tzdata`: with `zoneinfo.TZPATH` forced empty, `get_tz("Europe/London")` still succeeds.
-- [ ] **Step 2:** Run, expect FAIL. Implement; bundle the zone files (target under 1 MB; record size in `Docs/04_LessonsLearned.md`).
-- [ ] **Step 3:** Run, expect PASS; negative control: break the gap rule and confirm red.
-- [ ] **Step 4:** Commit `feat: bundled timezone data with predictable DST resolution`.
+- [x] **Step 1: Tests.** `test_gap_resolves_forward`: `America/Los_Angeles` 2026-03-08 02:30 local -> UTC 10:30 (i.e. 03:30 PDT). `test_overlap_picks_first`: 2026-11-01 01:30 -> 08:30 UTC (PDT). `test_half_hour_zone`: `Asia/Kolkata` is +5:30 and `offset_label` prints `UTC+5:30`. `test_date_line_neighbours`: `Pacific/Auckland` and `Pacific/Kiritimati` (+14) convert correctly across the date. `test_unknown_zone_message`. `test_works_without_system_tzdata`: with `zoneinfo.TZPATH` forced empty, `get_tz("Europe/London")` still succeeds.
+- [x] **Step 2:** Run, expect FAIL. Implement; bundle the zone files (target under 1 MB; record size in `Docs/04_LessonsLearned.md`).
+- [x] **Step 3:** Run, expect PASS; negative control: break the gap rule and confirm red.
+- [x] **Step 4:** Commit `feat: bundled timezone data with predictable DST resolution`.
 
 ---
 

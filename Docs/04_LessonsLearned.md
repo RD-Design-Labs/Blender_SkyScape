@@ -49,3 +49,12 @@ Unchanged from before: the World still has to be linked on the active scene (cri
 SkyScape ships as a Blender Extension, so metadata lives in `skyscape/blender_manifest.toml`. A leftover `bl_info`
 would drift out of sync with it; `tests/test_package.py` asserts there is none. Validate the manifest with
 `blender --factory-startup --background --command extension validate skyscape`.
+
+## [timezone] Windows and Blender have no tz database; bundle one (2026-12-11)
+`zoneinfo.ZoneInfo("Europe/Berlin")` raises `ZoneInfoNotFoundError` on Windows without the `tzdata` pip package, and Blender's
+Python does not ship it. SkyScape bundles compiled zone files (IANA 2026f, from the dev-only `tzdata` package via
+`scripts/bundle_zoneinfo.py`) in `skyscape/data/zoneinfo/`: 347 KiB of content (about 1.3 MB on disk with block rounding),
+within the "few MB" budget. `get_tz` reads them with `ZoneInfo.from_file`, so the global `zoneinfo.TZPATH` is never changed.
+DST rule: `replace(tzinfo=tz, fold=0).astimezone(UTC)` gives both wanted behaviours at once: a gap time uses the pre-change
+offset (02:30 becomes 03:30), an overlap time is the first occurrence. `fold=1` flips both (verified red). Refresh the bundle
+yearly or when a zone's rules change; the version is in `skyscape/data/zoneinfo/VERSION`.
