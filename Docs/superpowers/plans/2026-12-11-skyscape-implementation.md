@@ -273,9 +273,9 @@ Mapping (S5.5): clear/few gives thin cirrus plus small cumulus; scattered/broken
 
 **Interfaces:** Produces `OWNED_PROP = "skyscape_owned"`, `NAME_PREFIX = "SkyScape"`; `create_sky(context, mode: Literal["sky_scene", "current_scene"] = DEFAULT_SCENE_MODE) -> SkyHandle` (`SkyHandle`: scene, world, sun object, shadow-plane object, compass object); `remove_sky(context) -> None` (idempotent); `find_owned(context) -> SkyHandle | None`; `DEFAULT_SCENE_MODE` set from Task 1's result. `create_sky` remembers the user's previous world on the scene so `remove_sky` restores it.
 
-- [ ] **Step 1: Tests.** Build a fixture scene with the user's own sun light, world, camera and meshes. `test_create_tags_everything_it_makes`; `test_user_datablocks_unchanged_after_create_and_remove` (snapshot names, properties, transforms, light energy, world node trees before and after; equal); `test_remove_restores_previous_world`; `test_remove_twice_is_a_noop`; `test_remove_after_user_deleted_the_sun` (no exception); `test_remove_leaves_no_orphan_datablocks`; `test_create_twice_reuses_not_duplicates`; `test_current_scene_mode_adds_only_tagged_objects`.
-- [ ] **Step 2:** Run under Blender, expect FAIL; implement; run, expect PASS; negative control: make `remove_sky` delete by name prefix only (not the tag) and confirm that a user object named `SkyScape_mine` being deleted turns the test red.
-- [ ] **Step 3:** Commit `feat: create and cleanly remove the Sky scene`.
+- [x] **Step 1: Tests.** Build a fixture scene with the user's own sun light, world, camera and meshes. `test_create_tags_everything_it_makes`; `test_user_datablocks_unchanged_after_create_and_remove` (snapshot names, properties, transforms, light energy, world node trees before and after; equal); `test_remove_restores_previous_world`; `test_remove_twice_is_a_noop`; `test_remove_after_user_deleted_the_sun` (no exception); `test_remove_leaves_no_orphan_datablocks`; `test_create_twice_reuses_not_duplicates`; `test_current_scene_mode_adds_only_tagged_objects`.
+- [x] **Step 2:** Run under Blender, expect FAIL; implement; run, expect PASS; negative control: make `remove_sky` delete by name prefix only (not the tag) and confirm that a user object named `SkyScape_mine` being deleted turns the test red.
+- [x] **Step 3:** Commit `feat: create and cleanly remove the Sky scene`.
 
 ---
 
