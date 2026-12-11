@@ -1,0 +1,18 @@
+schema_version = "1.0.0"
+
+id = "skyscape"
+version = "0.1.0"
+name = "SkyScape"
+tagline = "Real-Earth skies from a place and time"
+maintainer = "RDdesignlabs"
+type = "add-on"
+
+tags = ["Lighting", "Render", "Animation"]
+
+blender_version_min = "5.0.0"
+
+license = ["SPDX:GPL-3.0-or-later"]
+copyright = ["2026 RDdesignlabs"]
+
+# The "network" permission is added when the online city lookup lands (plan Task 8),
+# with the required one-line reason. Do not declare a permission the code does not use.

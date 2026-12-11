@@ -1,0 +1,42 @@
+# Claude Code local state
+.claude/settings.local.json
+.claude/memory/
+.claude/projects/
+.claude/worktrees/
+
+# Blender backup files
+*.blend1
+*.blend2
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.Python
+venv/
+.venv/
+env/
+
+# Tool caches
+.ruff_cache/
+.pytest_cache/
+
+# Coverage artifacts
+.coverage
+.coverage.*
+coverage.json
+coverage.xml
+htmlcov/
+
+# Build output (Extensions zip from `blender --command extension build`)
+dist/
+*.zip
+
+# Scratch space for throwaway renders and spike files; never committed
+scratch/
+
+# OS files
+.DS_Store
+Thumbs.db
+nul

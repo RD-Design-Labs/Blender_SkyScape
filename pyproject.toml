@@ -1,0 +1,40 @@
+[tool.ruff]
+# Blender 5.0 LTS bundles Python 3.11, 5.1 bundles 3.13. Target the older one.
+target-version = "py311"
+line-length = 120
+extend-exclude = ["data"]
+
+[tool.ruff.lint]
+# Same rule set as the TreeGen add-on, so both repos lint identically.
+select = [
+    "E",    # pycodestyle errors
+    "W",    # pycodestyle warnings
+    "F",    # pyflakes
+    "I",    # isort
+    "UP",   # pyupgrade
+    "B",    # flake8-bugbear
+    "C4",   # flake8-comprehensions
+    "SIM",  # flake8-simplify
+    "RET",  # flake8-return
+    "PIE",  # flake8-pie
+    "PERF", # perflint: the sky math (sun/moon/star loops, noise setup) is hot-path code
+    "RUF",  # ruff-specific rules
+]
+ignore = [
+    "E501",   # line-too-long: banner comments and UI label strings routinely exceed 120c
+    "E402",   # module-import-not-at-top: tests need sys.path setup before importing skyscape
+    "RUF001", "RUF002", "RUF003",  # ambiguous-unicode: degree signs, multiplication signs, box-drawing banners
+    "RUF012", # mutable-class-default: flags `bl_options = {'REGISTER', 'UNDO'}`, idiomatic Blender
+]
+
+[tool.ruff.lint.isort]
+known-first-party = ["skyscape"]
+
+[tool.ruff.format]
+quote-style = "double"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "blender: needs the bpy module (skipped automatically when running under plain Python)",
+]
