@@ -3,7 +3,7 @@
 ## Active threads
 | Thread | Doc | Status |
 |--------|-----|--------|
-| v1 implementation | `superpowers/plans/2026-12-11-skyscape-implementation.md` | Tasks 0-12 done (Background Set works; time/coords; sun position; solar events; time zones and DST; moon; planets; stars, sky rotation, Milky Way; offline cities; online lookup, coordinate paste; sun light model; sky condition), Task 13 (timeline, timelapse mapping, pacing) next |
+| v1 implementation | `superpowers/plans/2026-12-11-skyscape-implementation.md` | Tasks 0-13 done (Background Set works; time/coords; sun position; solar events; time zones and DST; moon; planets; stars, sky rotation, Milky Way; offline cities; online lookup, coordinate paste; sun light model; sky condition; timeline), Task 14 (sky scene ownership: create and remove) next |
 
 ## Documents
 | File | What it is |
@@ -17,6 +17,7 @@
 ## Codebase map
 ```
 skyscape/                 the extension (zip root for Blender Extensions)
+  timeline.py             frame to simulated UTC (linear time, linear shadow angle, dwell) and the linear wind clock, pure Python
   __init__.py             register/unregister only
   astro/                  pure-Python astronomy: timeutil.py (JD, delta T, sidereal), coords.py, sun.py (apparent sun, refraction),
                           solartime.py (equation of time, solar time), events.py (dawn to dusk, polar status),

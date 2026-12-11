@@ -122,3 +122,14 @@ could not turn it red; the check now holds an independent copy and a separate te
 (`test_locks_do_not_change_the_random_stream`). `effective_cloud_cover` (opacity-weighted screens: cirrus 0.25, stratus 1.0)
 is the `cloud_cover` input for `lighting.sun_light`; a full overcast deck gives >= 0.9. Wind direction is meteorological
 (blowing FROM); Task 16 must convert to drift direction. Locking `condition` rebuilds the mix for the previous slider value.
+
+## [timeline] Zenith passes need a rate cap, and the test must measure what it breaks (2026-12-11)
+Pacing "linear shadow angle" weights each time cell by the sun's azimuth rate. Near the zenith the azimuth flips up to 180
+degrees in minutes, so the weight is clamped to 4-40 degrees per hour (the floor stops slow stretches vanishing). Seattle
+stays inside the clamp, so its azimuth steps are even to 0.3%. Quito 2026-03-20 (noon sun 0.23 deg from zenith): worst adjacent
+azimuth jump 12.3 deg at 500 frames, against 22.7 deg for linear time. Removing the cap left the original azimuth-jump
+assertion green (the flip merely eats all the frames), so the test also bounds frame gaps (max < 4x mean) and elevation steps
+(< 2 deg); with those, removing the cap goes red. A 0.1 deg pass (Quito 2026-09-23) flips azimuth inside one frame
+at any sane frame count: no pacing can avoid that, and the test uses the 0.23 deg case. The mapping is a table
+(120 s cells, up to 20,000) cached per span and place by `lru_cache`, then bisected: about 10 ms to build, microseconds per frame.
+`simulated_seconds_at_frame` is linear in the frame for every pacing so cloud drift never stutters.
