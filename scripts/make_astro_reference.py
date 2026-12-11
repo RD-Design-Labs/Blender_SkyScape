@@ -224,6 +224,24 @@ def moon_event_rows() -> list[dict]:
                          "utc_offset_hours": offset, **found})
     return rows
 
+# ---- Planets (plan Task 7) ------------------------------------------------------------------------------
+
+def make_planets() -> dict:
+    rows = []
+    for place, (lat, lon) in PLACES.items():
+        for iso in INSTANTS:
+            when = datetime.fromisoformat(iso)
+            obs = observer(lat, lon, when)
+            for name in ("venus", "mars", "jupiter", "saturn"):
+                body = getattr(ephem, name.capitalize())(obs)
+                rows.append({
+                    "planet": name, "place": place, "lat_deg": lat, "lon_deg": lon, "utc": iso, "jd_ut": jd_ut(when),
+                    "ra_deg": math.degrees(body.g_ra), "dec_deg": math.degrees(body.g_dec), "magnitude": body.mag,
+                    "azimuth_deg": math.degrees(body.az), "elevation_deg": math.degrees(body.alt),
+                })
+    return {"header": header("Geocentric apparent RA/Dec of date; topocentric geometric az/el (pressure 0); V magnitude."),
+            "rows": rows}
+
 
 def main() -> None:
     os.makedirs(DATA, exist_ok=True)
@@ -238,6 +256,9 @@ def main() -> None:
     with open(os.path.join(DATA, "moon_reference.json"), "w", encoding="utf-8") as fh:
         json.dump(make_moon(), fh, indent=1)
     print("wrote tests/data/moon_reference.json")
+    with open(os.path.join(DATA, "planet_reference.json"), "w", encoding="utf-8") as fh:
+        json.dump(make_planets(), fh, indent=1)
+    print("wrote tests/data/planet_reference.json")
 
 
 if __name__ == "__main__":
