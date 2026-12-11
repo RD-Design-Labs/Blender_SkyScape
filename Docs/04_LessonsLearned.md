@@ -161,3 +161,11 @@ Modes cannot be switched in place: `create_sky` refuses with "remove it before s
   ruined it. A plain smoothstep night factor showed stars at golden hour (sun +4 deg): the factor is cubed.
 - Test wins: Cycles at 32x32 and 8 samples takes about a second, and EEVEE (`BLENDER_EEVEE`) renders a world headless. The "moon shows its phase" test
   measures the light the moon ADDS (render with it minus render with it hidden), because aiming at a below-horizon new moon proves nothing.
+
+## [moon] Moon texture mapping (2026-12-11)
+`skyscape/data/moon.jpg` is NASA SVS 4720 `lroc_color_poles_1k.jpg` (139 KB, 1024x512; the larger kit files are TIFF/EXR; the `.tif` name 404s).
+Near side centred, longitude increasing to the right (Mare Crisium at x=680). Each disc point's lon = atan2(normal . right, normal . toward-us),
+lat = asin(normal . up), with up = celestial north projected onto the disc and right = moon direction x up (celestial west = lunar east).
+Libration is ignored (the near side is centred), but the tilt follows the sky, so a moon in the east is rotated like the real one.
+`test_moon_texture_shows_the_near_side_with_north_up` correlates the render with an orthographic view computed from the map pixels;
+flipping either texture axis drops it from above 0.8 to 0.18 and 0.56.

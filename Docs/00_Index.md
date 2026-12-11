@@ -34,6 +34,7 @@ skyscape/                 the extension (zip root for Blender Extensions)
   data/zoneinfo/          compiled IANA zone files (VERSION inside), built by scripts/bundle_zoneinfo.py
   data/cities.csv.gz      6,369 GeoNames cities (100k+ people and capitals), built by scripts/build_city_db.py
   data/stars.bin          9,096 Yale BSC stars (float32 ra, dec, V, B-V), built by scripts/build_star_catalog.py
+  data/moon.jpg           NASA SVS 4720 lunar colour map, 1024x512 (credits in README)
   data/milkyway.jpg       NASA SVS star map, 1024x512 celestial coordinates (credits in README)
   blender_manifest.toml   extension metadata and permissions
 tests/                    one test file per skyscape/ module, flat

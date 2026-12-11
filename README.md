@@ -23,6 +23,9 @@ and the light follows the sun, with no keyframing.
 - **Milky Way:** NASA/Goddard Space Flight Center Scientific Visualization Studio, "Deep Star Maps 2020"
   (<https://svs.gsfc.nasa.gov/4851/>), `starmap_2020_4k_print.jpg` (1024x512, celestial coordinates), public
   domain. Credit: NASA/GSFC SVS; Gaia DR2: ESA/Gaia/DPAC; Hipparcos and Tycho catalogues (ESA).
+- **Moon:** NASA/Goddard Space Flight Center Scientific Visualization Studio, "CGI Moon Kit"
+  (<https://svs.gsfc.nasa.gov/4720/>), `lroc_color_poles_1k.jpg` (1024x512, equirectangular colour map, public domain).
+  Credit: NASA/GSFC/Arizona State University (LROC).
 - **Time zones:** IANA tz database (public domain), compiled files from the `tzdata` Python package, in
   `skyscape/data/zoneinfo/`.
 

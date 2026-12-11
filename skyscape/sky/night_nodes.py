@@ -19,11 +19,12 @@ from ..constants import OWNED_PROP, Quality, owned_name
 from .night_math import bv_to_rgb, star_peak, star_sigma_px
 from .nodebuilder import NodeBuilder
 
+MOON_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "moon.jpg")
 MILKYWAY_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "milkyway.jpg")
 STAR_MAP_SIZE: dict[str, tuple[int, int]] = {"draft": (2048, 1024), "standard": (4096, 2048), "high": (4096, 2048)}
 
 MILKY_WAY_GAIN = 0.35  # the map's linear value times this is radiance in the world shader's scale
-MOON_GAIN = 2.0
+MOON_GAIN = 4.5  # the map's linear albedo averages about 0.4, so this keeps the earlier 1.5-ish full-moon radiance
 MOON_ANGULAR_RADIUS_DEG = 0.2666  # mean apparent radius
 PLANET_SIGMA_DEG = 0.06
 PLANET_MAX_RADIANCE = 25.0
@@ -95,6 +96,19 @@ def milky_way_image() -> "bpy.types.Image":
     if image is not None and image.get(OWNED_PROP):
         return image
     image = bpy.data.images.load(MILKYWAY_PATH)
+    image.name = name
+    image[OWNED_PROP] = True
+    image.pack()
+    return image
+
+
+def moon_image() -> "bpy.types.Image":
+    """The bundled lunar colour map (NASA SVS 4720, equirectangular, near side centred), loaded once and packed."""
+    name = owned_name("Moon Map")
+    image = bpy.data.images.get(name)
+    if image is not None and image.get(OWNED_PROP):
+        return image
+    image = bpy.data.images.load(MOON_PATH)
     image.name = name
     image[OWNED_PROP] = True
     image.pack()
@@ -196,17 +210,30 @@ def _build_moon(b: NodeBuilder, w, mask):
     denom_safe = b.math("Moon Denominator Safe", "MAXIMUM", denom.outputs[0], 1e-4, col=11)
     refl = b.math("Moon Reflectance", "DIVIDE", mu0.outputs[0], denom_safe.outputs[0], col=12)
 
-    noise = b.add("ShaderNodeTexNoise", "Moon Maria", 10, noise_dimensions="3D", noise_type="FBM")
-    noise.inputs["Scale"].default_value = 2.5
-    noise.inputs["Detail"].default_value = 6.0
-    b.link(normal.outputs[0], noise.inputs["Vector"])
-    maria = b.add("ShaderNodeMapRange", "Moon Maria Contrast", 11)
-    maria.inputs["To Min"].default_value = 0.55
-    maria.inputs["To Max"].default_value = 1.0
-    b.link(noise.outputs["Fac"], maria.inputs["Value"])
-    lit = b.math("Moon Lit Albedo", "MULTIPLY", refl.outputs[0], maria.outputs["Result"], col=13)
-    with_shine = b.math("Moon With Earthshine", "ADD", lit.outputs[0], 0.01, col=13)
-    amp = b.math("Moon Amplitude", "MULTIPLY", with_shine.outputs[0], disc.outputs[0], col=14)
-    amp_g = b.math("Moon Gain", "MULTIPLY", amp.outputs[0], MOON_GAIN, col=14)
-    visible = b.math("Moon Above Horizon", "MULTIPLY", amp_g.outputs[0], mask, col=15)
-    return b.vmath("Moon Colour", "SCALE", (0.95, 0.92, 0.86), col=15, scale=visible.outputs[0]).outputs[0]
+    # Selenographic position of each disc point: up = celestial north seen from here, right = celestial west (lunar east).
+    pole = b.add("ShaderNodeCombineXYZ", "Celestial Pole", 1)
+    pole.inputs["Z"].default_value = 1.0
+    pole_along = b.vmath("Moon Pole Along", "SCALE", mdir.outputs[0], col=4)
+    pole_dot = b.vmath("Moon Pole Cosine", "DOT_PRODUCT", pole.outputs[0], mdir.outputs[0], col=3)
+    b.link(pole_dot.outputs["Value"], pole_along.inputs["Scale"])
+    up_raw = b.vmath("Moon Up Raw", "SUBTRACT", pole.outputs[0], pole_along.outputs[0], col=5)
+    up = b.vmath("Moon Up", "NORMALIZE", up_raw.outputs[0], col=6)
+    right = b.vmath("Moon Right", "CROSS_PRODUCT", mdir.outputs[0], up.outputs[0], col=7)
+    nx = b.vmath("Moon Normal X", "DOT_PRODUCT", normal.outputs[0], right.outputs[0], col=10)
+    ny = b.vmath("Moon Normal Y", "DOT_PRODUCT", normal.outputs[0], up.outputs[0], col=10)
+    lon = b.math("Moon Longitude", "ARCTAN2", nx.outputs["Value"], mu.outputs[0], col=11)
+    lat = b.math("Moon Latitude", "ARCSINE", ny.outputs["Value"], col=11)
+    tex_u = b.math("Moon Map U", "MULTIPLY_ADD", lon.outputs[0], 1.0 / (2.0 * math.pi), col=12)
+    tex_u.inputs[2].default_value = 0.5
+    tex_v = b.math("Moon Map V", "MULTIPLY_ADD", lat.outputs[0], 1.0 / math.pi, col=12)
+    tex_v.inputs[2].default_value = 0.5
+    uv = b.add("ShaderNodeCombineXYZ", "Moon Map Coordinate", 13)
+    b.link(tex_u.outputs[0], uv.inputs["X"])
+    b.link(tex_v.outputs[0], uv.inputs["Y"])
+    tex = b.add("ShaderNodeTexImage", "Moon Texture", 14, image=moon_image(), interpolation="Linear", extension="EXTEND")
+    b.link(uv.outputs[0], tex.inputs["Vector"])
+    with_shine = b.math("Moon With Earthshine", "ADD", refl.outputs[0], 0.01, col=15)
+    amp = b.math("Moon Amplitude", "MULTIPLY", with_shine.outputs[0], disc.outputs[0], col=16)
+    amp_g = b.math("Moon Gain", "MULTIPLY", amp.outputs[0], MOON_GAIN, col=16)
+    visible = b.math("Moon Above Horizon", "MULTIPLY", amp_g.outputs[0], mask, col=17)
+    return b.vmath("Moon Colour", "SCALE", tex.outputs["Color"], col=17, scale=visible.outputs[0]).outputs[0]
