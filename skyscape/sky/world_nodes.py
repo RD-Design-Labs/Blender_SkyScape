@@ -20,7 +20,7 @@ from ..constants import OWNED_PROP, Quality
 from .cloudmodel import SkyState
 from .night_math import night_factor, star_peak, sun_elevation_deg
 from .night_nodes import PLANET_COLORS, PLANET_MAX_RADIANCE, build_night
-from .nodebuilder import NodeBuilder
+from .nodebuilder import NodeBuilder, set_value
 
 Vec3 = tuple[float, float, float]
 Matrix3 = tuple[Vec3, Vec3, Vec3]
@@ -118,24 +118,28 @@ def update_world_time(
     no input: the disc is shaded from the sun and moon directions.
     """
     z = sun_direction[2]
+    elevation_rad, rotation_rad = math.asin(min(max(z, -1.0), 1.0)), _sun_rotation_rad(sun_direction)
     for sky_name in ("Atmosphere", "Atmosphere Lighting"):
         sky = _n(world, sky_name)
-        sky.sun_elevation = math.asin(min(max(z, -1.0), 1.0))
-        sky.sun_rotation = _sun_rotation_rad(sun_direction)
-    _n(world, "Night Factor").outputs[0].default_value = night_factor(sun_elevation_deg(z))
+        if abs(sky.sun_elevation - elevation_rad) > 1e-9:
+            sky.sun_elevation = elevation_rad
+        if abs(sky.sun_rotation - rotation_rad) > 1e-9:
+            sky.sun_rotation = rotation_rad
+    set_value(_n(world, "Night Factor").outputs[0], night_factor(sun_elevation_deg(z)))
     for name, vec in (("Sun Direction", sun_direction), ("Moon Direction", moon_direction)):
         node = _n(world, name)
         for axis, value in zip("XYZ", vec, strict=True):
-            node.inputs[axis].default_value = value
+            set_value(node.inputs[axis], value)
     pole = _n(world, "Celestial Pole")  # celestial north in world axes: orients the moon map
     for axis, value in zip("XYZ", (sky_rotation[0][2], sky_rotation[1][2], sky_rotation[2][2]), strict=True):
-        pole.inputs[axis].default_value = value
+        set_value(pole.inputs[axis], value)
     for j, axis in enumerate("XYZ"):  # celestial component j = sum over i of R[i][j] * world[i]: the matrix columns
-        _n(world, f"Celestial {axis}").inputs[1].default_value = tuple(sky_rotation[i][j] for i in range(3))
+        set_value(_n(world, f"Celestial {axis}").inputs[1], tuple(sky_rotation[i][j] for i in range(3)))
     for name in PLANET_COLORS:
         title = name.capitalize()
         direction, magnitude = planets.get(name, ((0.0, 0.0, -1.0), None))
+        direction_node = _n(world, f"{title} Direction")
         for axis, value in zip("XYZ", direction, strict=True):
-            _n(world, f"{title} Direction").inputs[axis].default_value = value
+            set_value(direction_node.inputs[axis], value)
         strength = 0.0 if magnitude is None else min(star_peak(magnitude), PLANET_MAX_RADIANCE)
-        _n(world, f"{title} Strength").outputs[0].default_value = strength
+        set_value(_n(world, f"{title} Strength").outputs[0], strength)
