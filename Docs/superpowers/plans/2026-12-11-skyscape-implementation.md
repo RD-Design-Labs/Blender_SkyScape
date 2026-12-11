@@ -125,11 +125,11 @@ Decides S5.2's default. Throwaway, labelled as such; keep only the recorded resu
 - `SolarEvents` dataclass, every field `datetime | None` (aware, in the requested `tz`): `astro_dawn, nautical_dawn, civil_dawn, blue_hour_morning_start (-8), golden_hour_morning_start (-4), sunrise, golden_hour_morning_end (+6), solar_noon, golden_hour_evening_start (+6), sunset, golden_hour_evening_end (-4), blue_hour_evening_end (-8), civil_dusk, nautical_dusk, astro_dusk, solar_midnight`, plus `status: DayStatus` and `day_length_hours: float | None`
 - `solar_events(day: date, lat_deg: float, lon_deg: float, tz: tzinfo) -> SolarEvents`
 
-- [ ] **Step 1:** Record NOAA Solar Calculator results by hand for the six places on 4 dates (both solstices, one equinox, one DST-edge date) into `tests/data/noaa_events.json` with source URL and retrieval date. Do not compute them with this code.
-- [ ] **Step 2: Tests.** `test_sunrise_sunset_match_noaa_within_1_minute` over the JSON. `test_golden_hour_elevations`: sun elevation at each golden/blue boundary equals -8/-4/+6 within 0.05° (use `sun_position`, no refraction). `test_polar_day_longyearbyen_june`: `status == "polar_day"`, `sunrise is None`, `sunset is None`, `day_length_hours is None`. `test_polar_night_longyearbyen_december`. `test_civil_twilight_may_not_exist_in_summer_reykjavik`: `astro_dawn is None` while `sunrise` is not. `test_equation_of_time_range` within -15 to +17 minutes for every day of 2026. `test_solar_time_round_trip` to 1 second.
-- [ ] **Step 3:** Run, expect FAIL. Implement by root-finding the elevation crossing (bisection on `sun_position`, no refraction for twilight levels, refraction-corrected -0.833° for sunrise/sunset).
-- [ ] **Step 4:** Run, expect PASS. Negative control: set the sunrise threshold to 0° and confirm the NOAA test goes red.
-- [ ] **Step 5:** Commit `feat: solar events, solar time and polar-day handling`.
+- [x] **Step 1:** Record NOAA Solar Calculator results by hand for the six places on 4 dates (both solstices, one equinox, one DST-edge date) into `tests/data/noaa_events.json` with source URL and retrieval date. Do not compute them with this code.
+- [x] **Step 2: Tests.** `test_sunrise_sunset_match_noaa_within_1_minute` over the JSON. `test_golden_hour_elevations`: sun elevation at each golden/blue boundary equals -8/-4/+6 within 0.05° (use `sun_position`, no refraction). `test_polar_day_longyearbyen_june`: `status == "polar_day"`, `sunrise is None`, `sunset is None`, `day_length_hours is None`. `test_polar_night_longyearbyen_december`. `test_civil_twilight_may_not_exist_in_summer_reykjavik`: `astro_dawn is None` while `sunrise` is not. `test_equation_of_time_range` within -15 to +17 minutes for every day of 2026. `test_solar_time_round_trip` to 1 second.
+- [x] **Step 3:** Run, expect FAIL. Implement by root-finding the elevation crossing (bisection on `sun_position`, no refraction for twilight levels, refraction-corrected -0.833° for sunrise/sunset).
+- [x] **Step 4:** Run, expect PASS. Negative control: set the sunrise threshold to 0° and confirm the NOAA test goes red.
+- [x] **Step 5:** Commit `feat: solar events, solar time and polar-day handling`.
 
 ---
 

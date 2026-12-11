@@ -3,6 +3,19 @@
 Tagged entries for Blender and tooling surprises. grep by symptom or `[tag]`. Newest first.
 Format: `## [tag] Short title (YYYY-MM-DD)` then what happened, why, and what to do instead.
 
+## [solar-events] How the daily events are defined, and what they were checked against (2026-12-11)
+Every event is the sun's CENTRE crossing a fixed elevation (sunrise/sunset -0.833, civil -6, nautical -12, astronomical -18,
+blue hour -8 to -4, golden hour -4 to +6). Morning events are searched between the preceding solar midnight and solar noon,
+evening events between noon and the following midnight (elevation is monotonic there, so bisection is exact), which keeps a
+sunset after local midnight attached to its own day. `solar_midnight` is the one just before that day's noon. Events that do not
+occur are `None`; `status` is `polar_day`/`polar_night`/`normal`.
+Checked against PyEphem (all 16 events, 24 place/date rows, worst 35 s) and the US Naval Observatory API (sunrise, sunset,
+transit, civil twilight, worst 30 s, which is its minute rounding). The USNO API
+(`aa.usno.navy.mil/api/rstt/oneday?date=..&coords=lat,lon&tz=..`) needs no key and also returns moon rise/set and phase: use
+it for Task 6. Known 1.4 s convention gap: the equation of time keeps Meeus's 0.0057183 deg mean-sun constant, while PyEphem
+reports the physical transit; the tests allow 2.5 s and do not pin that constant. Order reminder for the evening: sunset,
+golden hour ends (-4), civil dusk (-6), blue hour ends (-8), nautical, astronomical.
+
 ## [astro-reference] Meeus low-accuracy sun vs PyEphem: what the tolerances mean (2026-12-11)
 Reference data is PyEphem 4.2.1 (`scripts/make_astro_reference.py`; skyfield was dropped because it needs a ~17 MB JPL
 ephemeris download). Measured worst error of `sun_position` over 66 rows (6 places x 11 instants, incl. 2011, 2020, 2029
