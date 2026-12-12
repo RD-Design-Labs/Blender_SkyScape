@@ -187,3 +187,13 @@ def test_evolution_alone_changes_the_pattern_without_wind(world):
     update_clouds_time(world, 5400.0, SUN)
     later = _render_zenith(world, size=32, fov_deg=100.0)
     assert np.abs(t0 - later).mean() > 0.02 * t0.mean()
+
+
+def test_a_switched_off_sun_sample_gets_zero_noise_detail(world):
+    """The GPU evaluates every node, so an unused toward-sun sample must be fed Detail 0 (one cheap octave), not the full tier detail."""
+    build_clouds(world, (_layer("cumulus"),), "draft")
+    group = bpy.data.node_groups[owned_name("Cloud Layer cumulus")]
+    for k in range(6):
+        feed = group.nodes[owned_name(f"Sample {k} Detail")]
+        sample = group.nodes[owned_name(f"Density Sun {k}")]
+        assert [link.from_node for link in sample.inputs["Detail"].links] == [feed]

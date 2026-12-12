@@ -40,6 +40,10 @@ def _sun_rotation_rad(direction: Vec3) -> float:
     return math.atan2(direction[0], direction[1])
 
 
+# EEVEE bakes the world shader into a light probe on every change; its resolution is the cost of animating the sky.
+PROBE_RESOLUTION: dict[str, str] = {"draft": "128", "standard": "256", "high": "512"}
+
+
 def build_world(world: "bpy.types.World", state: SkyState, quality: Quality, altitude_m: float = 0.0) -> None:
     """(Re)build the SkyScape nodes of ``world`` from ``state``. Nodes without the ``skyscape_owned`` tag are left alone,
     except in a world SkyScape owns itself, where Blender's untouched default nodes are dropped too.
@@ -51,6 +55,8 @@ def build_world(world: "bpy.types.World", state: SkyState, quality: Quality, alt
         world.use_nodes = True
         tree = world.node_tree
     owned_world = bool(world.get(OWNED_PROP))
+    if owned_world:
+        world.probe_resolution = PROBE_RESOLUTION[quality]
     for node in list(tree.nodes):
         if node.get(OWNED_PROP) or (owned_world and node.bl_idname in ("ShaderNodeOutputWorld", "ShaderNodeBackground")):
             tree.nodes.remove(node)

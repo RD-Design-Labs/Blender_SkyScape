@@ -105,3 +105,29 @@ checkout, sky created, SkyScape tab clicked with `--enable-event-simulate`, area
 It matches the S5.9 sketch: Create/Update Sky and Remove, Place (search, Map, online, paste, readout), Time (Clock/Solar, date, 12-hour time, Event Presets,
 sunrise/sunset/day length, collapsed Timelapse), Sky (condition slider with coverage name, seed and randomize, four locks, quality) and a collapsed Advanced.
 Not captured: the five Advanced sub-panels opened (they are exercised by the draw smoke tests). **Looked at by Claude only; sign-off is the owner's.**
+
+## Performance: Task 20 viewport benchmark (2026-12-12)
+
+`scripts/benchmark_viewport.py` (GUI Blender on a copy of `Tester_001.blend`; each frame advances the cloud clock then forces a Rendered-viewport redraw;
+1 EEVEE sample; 12 frames after 3 warm-up). Machine: owner's laptop, **AMD Radeon (TM) Graphics (integrated)**, Blender 5.1.1. The window is the default
+GUI window, not a measured 1920x1080 viewport, so absolute numbers are indicative. Worst case: the sky changes every frame (a still sky redraws in about 56 ms).
+
+| Sky | Median ms/frame | fps |
+|---|---|---|
+| none (the tree scene alone) | 56 | 17.8 |
+| Draft, world only (no clouds) | 49 | 20.6 |
+| Draft, world + clouds (before tuning) | 1076 | 0.9 |
+| Draft, full (before tuning) | 1439 | 0.7 |
+| Draft / Standard / High, after probe resolution tiers | 852 / 1298 / 1592 | 1.2 / 0.8 / 0.6 |
+| **Draft / Standard / High, after zero-detail unused samples (shipped)** | **686 / 1075 / 1538** | **1.5 / 0.9 / 0.7** |
+
+Findings: the Nishita world is cheap (49 ms); the cost is the cloud layers (3 layers x 7 density groups x 2 noises, evaluated per pixel and per world-probe
+face every time the sky changes) plus the shadow plane. Tiers must keep topology identical, so a "switched-off" toward-sun sample still runs: it now gets Detail 0
+(one octave) instead of the full tier detail, and the world light-probe resolution is 128 / 256 / 512 for Draft / Standard / High. Together these halved Draft.
+**Acceptance not met on this machine:** Draft is 1.5 fps against the 30 fps target while the sky animates (the integrated GPU is about 20x short), and the
+RTX 2070 Standard number is **unverified** (needs the owner's desktop: run the command in the script header). Ideas not done, because they change topology or look:
+a Draft that drops the shadow plane and all but one cloud layer, a baked cloud map (texture) updated every N frames, or lower-resolution cloud evaluation.
+The headless `--background` mode of the script is a regression check only (it measured 1.6 s even with no sky: fixed per-render cost).
+Visual: `Docs/renders/task20/tier_{draft,standard,high}.png` (`scripts/render_tier_compare.py`, EEVEE 960x540, same sky): the tiers show the same cloud layout; Draft has
+crisper, more contrasty clouds (fewer samples, less blur) and a soft hazy horizon where High shows the dark ground below it (single vs multiple scattering, from Task 16).
+**Looked at by Claude only; the tier look difference and the performance verdict are the owner's call.**

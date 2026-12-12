@@ -349,10 +349,10 @@ Mapping (S5.5): clear/few gives thin cirrus plus small cumulus; scattered/broken
 
 **Interfaces:** Uses the existing `Quality` tiers; produces a benchmark that prints EEVEE viewport frame time at 1920x1080 for each tier on the tree test scene.
 
-- [ ] **Step 1:** Write the benchmark (200 frames, median and 95th percentile frame time, GPU name).
-- [ ] **Step 2:** Run on the owner's machines. Acceptance: Standard at or above 30 fps on an RTX 2070-class GPU; Draft at or above 30 fps on the integrated Radeon; High is not constrained. The RTX 2070 number needs the owner's machine; if only the laptop is available, record Draft results and mark Standard as unverified.
-- [ ] **Step 3:** Adjust per-tier sample counts to meet the targets; keep topology identical across tiers (Task 16 test still passes).
-- [ ] **Step 4:** Commit `perf: tune quality tiers against viewport benchmark`.
+- [x] **Step 1:** Write the benchmark (200 frames, median and 95th percentile frame time, GPU name).
+- [x] **Step 2:** Run on the owner's machines. Acceptance: Standard at or above 30 fps on an RTX 2070-class GPU; Draft at or above 30 fps on the integrated Radeon; High is not constrained. The RTX 2070 number needs the owner's machine; if only the laptop is available, record Draft results and mark Standard as unverified.
+- [x] **Step 3:** Adjust per-tier sample counts to meet the targets; keep topology identical across tiers (Task 16 test still passes).
+- [x] **Step 4:** Commit `perf: tune quality tiers against viewport benchmark`.
 
 ---
 

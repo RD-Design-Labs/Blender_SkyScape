@@ -106,7 +106,8 @@ def density_group() -> "bpy.types.ShaderNodeTree":
 
     warp_noise = b.add("ShaderNodeTexNoise", "Warp Noise", 7, noise_dimensions="3D")
     warp_noise.inputs["Scale"].default_value = 0.6
-    warp_noise.inputs["Detail"].default_value = 2.0
+    warp_detail = b.math("Warp Detail", "MINIMUM", i["Detail"], 2.0, col=6)  # a switched-off sample (Detail 0) skips the extra octaves
+    b.link(warp_detail.outputs[0], warp_noise.inputs["Detail"])
     b.link(p3.outputs[0], warp_noise.inputs["Vector"])
     centred = b.vmath("Warp Centred", "SUBTRACT", warp_noise.outputs["Color"], (0.5, 0.5, 0.5), col=8)
     warp_amt = b.math("Warp Amount", "MULTIPLY", i["Warp"], 2.0, col=8)
@@ -172,7 +173,7 @@ def layer_group(kind: str) -> "bpy.types.ShaderNodeTree":
     hit = b.vmath("Layer Position", "SCALE", i["Direction"], col=3)
     b.link(dist.outputs[0], hit.inputs["Scale"])
 
-    def density_at(tag: str, pos_socket, col: int):
+    def density_at(tag: str, pos_socket, col: int, detail_socket=None):
         n = b.add("ShaderNodeGroup", f"Density {tag}", col)
         n.node_tree = dens
         _tagged(n)
@@ -181,8 +182,9 @@ def layer_group(kind: str) -> "bpy.types.ShaderNodeTree":
         n.inputs["Warp"].default_value = warp
         n.inputs["Softness"].default_value = softness
         b.link(pos_socket, n.inputs["Position"])
-        for sock in ("Evolution", "Wind Offset", "Seed", "Coverage", "Wind Angle", "Detail"):
+        for sock in ("Evolution", "Wind Offset", "Seed", "Coverage", "Wind Angle"):
             b.link(i[sock], n.inputs[sock])
+        b.link(detail_socket if detail_socket is not None else i["Detail"], n.inputs["Detail"])
         return n.outputs["Density"]
 
     d0 = density_at("Here", hit.outputs[0], 4)
@@ -208,7 +210,9 @@ def layer_group(kind: str) -> "bpy.types.ShaderNodeTree":
         off = b.vmath(f"Sample {k} Offset", "SCALE", step.outputs[0], col=6)
         b.link(frac.outputs[0], off.inputs["Scale"])
         pos = b.vmath(f"Sample {k} Position", "ADD", hit.outputs[0], off.outputs[0], col=7)
-        dk = density_at(f"Sun {k}", pos.outputs[0], 8)
+        # A switched-off sample costs a one-octave noise instead of the full one: the GPU evaluates every node either way.
+        detail_k = b.math(f"Sample {k} Detail", "MULTIPLY", i["Detail"], enabled.outputs[0], col=6)
+        dk = density_at(f"Sun {k}", pos.outputs[0], 8, detail_k.outputs[0])
         wk = b.math(f"Sample {k} Weighted", "MULTIPLY", dk, enabled.outputs[0], col=9)
         total = wk if total is None else b.math(f"Sample {k} Sum", "ADD", total.outputs[0], wk.outputs[0], col=10)
     mean = b.math("Toward Sun Density", "DIVIDE", total.outputs[0], n_safe.outputs[0], col=11)

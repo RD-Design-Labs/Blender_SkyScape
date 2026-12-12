@@ -296,3 +296,20 @@ def test_sun_disc_is_seen_by_the_camera_but_does_not_light_the_scene(world):
         bpy.data.meshes.remove(mesh)
         bpy.data.cameras.remove(cam_data)
     assert lit == pytest.approx(dark, rel=0.05)
+
+
+@pytest.mark.parametrize(("quality", "resolution"), [("draft", "128"), ("standard", "256"), ("high", "512")])
+def test_quality_sets_the_world_light_probe_resolution(quality, resolution):
+    w = bpy.data.worlds.new("SkyScape Probe Test")
+    w[OWNED_PROP] = True
+    try:
+        build_world(w, build_sky_state(0.5, 5), quality)
+        assert w.probe_resolution == resolution
+    finally:
+        bpy.data.worlds.remove(w)
+
+
+def test_a_world_we_do_not_own_keeps_its_probe_resolution(world):
+    world.probe_resolution = "2048"
+    build_world(world, build_sky_state(0.5, 5), "draft")
+    assert world.probe_resolution == "2048"
