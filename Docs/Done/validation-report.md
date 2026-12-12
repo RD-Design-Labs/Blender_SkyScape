@@ -48,6 +48,11 @@ az 173, el 14.6); (d) the night sky stays blue until the stars are bright becaus
 A finding: EEVEE background renders of the Sky scene cost 90 to 190 s per frame on this laptop even at 384x216 and 4 samples (the same scene in the Rendered viewport redraws in about 0.7 s), while Cycles costs
 5 s per frame. Cause not isolated (the world probe bake and shadow plane are suspects); recorded in lessons.
 
+### Owner's first review of the sheets (2026-12-12, provisional: sheets are small)
+
+Stars and planets look too large and maybe too bright; the Milky Way looks good; daylight is a bit bright; cloud forms look good but probably too soft and round, and a smaller tiling
+detail field or fractal noise on top might add detail. Not signed off yet: refinement is queued in `Docs/Ideas/visual-refinement-after-task21.md`; Task 22 proceeds first.
+
 ## 4. Safety check on a copy of a real scene: pass
 
 `scripts/safety_check.py` on a copy of `Tester_001.blend` (a real TreeGen scene, 1,558 datablocks): fingerprint every datablock without `skyscape_owned` (all simple properties, recursively), create a sky, change place, time,
