@@ -213,3 +213,7 @@ Blender (`bpy.ops.wm.redraw_timer(type='DRAW_WIN_SWAP')` inside a `temp_override
 about 50 ms; the cloud layers cost about 1 s because the GPU evaluates every node, disabled or not: "Sun Samples" masks a sample's weight but not its noise, so a
 fixed topology means unused samples must be fed Detail 0 (and the warp noise detail capped by it). `World.probe_resolution` (128..4096, default 1024) is the cost of re-baking the
 world light probe whenever the sky changes; tier it. Only touch it on owned worlds. A sky that animates every frame is the worst case; a still sky redraws at scene speed.
+
+## [validation] Render cost and checks (2026-12-12)
+In the Sky-scene mode an EEVEE background render costs 90 to 190 s per frame on an integrated Radeon (384x216, 4 samples) while the Rendered viewport redraws in about 0.7 s and Cycles CPU takes 5 s: use Cycles for
+review sheets. A full moon is 0.5 degrees across, about 2 px at 16 mm: aim a 80 mm camera at it to check it exists. Blender flips `images["Viewer Node"].has_data` by itself, so a datablock diff needs a no-action control run.

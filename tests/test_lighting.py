@@ -1,5 +1,6 @@
 """Tests for skyscape.sky.lighting against published clear-sky values."""
 
+import math
 from itertools import pairwise
 
 import pytest
@@ -136,3 +137,14 @@ def test_lux_to_irradiance_ratio(elevation):
     light = sun_light(elevation, 0.0)
     assert 90.0 <= light.illuminance_lux / light.irradiance_w_m2 <= 120.0
     assert 90_000.0 < sun_light(90.0, 0.0).illuminance_lux < 125_000.0  # a clear noon is about 100 klx
+
+
+@pytest.mark.parametrize("elevation", [10.0, 15.0, 20.0, 30.0, 40.0, 50.0, 60.0, 75.0, 90.0])
+def test_global_horizontal_irradiance_agrees_with_haurwitz(elevation):
+    """Task 21: the beam plus its diffuse share on level ground against the Haurwitz (1945) clear-sky model, within 18 percent
+    (measured worst 17 percent at 10 degrees, 5 percent from 20 degrees up; see Docs/05_Testing.md)."""
+    s = sun_light(elevation, 0.0)
+    sin_e = math.sin(math.radians(elevation))
+    ghi = s.irradiance_w_m2 * sin_e / (1.0 - s.diffuse_fraction)
+    haurwitz = 1098.0 * sin_e * math.exp(-0.059 / sin_e)
+    assert ghi == pytest.approx(haurwitz, rel=0.18)

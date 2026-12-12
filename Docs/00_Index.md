@@ -47,6 +47,8 @@ tests/                    one test file per skyscape/ module, flat
 scripts/make_astro_reference.py  dev-only reference generator (PyEphem) for tests/data/*.json
 scripts/bundle_zoneinfo.py        dev-only: copies tzdata zone files into skyscape/data/zoneinfo/
 scripts/benchmark_viewport.py  dev-only: viewport frame time per quality tier (GUI Blender, copy of a scene); render_tier_compare.py renders the tiers side by side
+scripts/make_validation_reference.py  dev-only: fresh PyEphem + USNO reference for tests/data/validation_reference.json
+scripts/validate_light_curve.py, render_validation_matrix.py, safety_check.py  dev-only Task 21 checks (see Docs/Done/validation-report.md)
 scripts/render_world_frames.py   dev-only: renders the day/golden/blue/night review frames
 scripts/render_cloud_sweep.py   dev-only: renders the Sky Condition sweep
 run_tests.py              runs pytest inside Blender
