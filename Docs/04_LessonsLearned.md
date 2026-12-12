@@ -206,3 +206,10 @@ result: undo removes the sky with no orphan, redo restores identical counts, one
 about 0.27 ms (Blender re-propagates the whole tree on each socket write; a 1-node tree is 0.01 ms), so about 40 writes a frame is about 15 ms. `set_value` skips
 unchanged writes; the rest (sun, moon, pole, celestial matrix, planet and cloud vectors written per axis) can shrink by holding vectors in RGB nodes (one write
 instead of three) or by reusing nodes. The Meeus moon age search (24 evaluations) is now cached per lunation. Keyframing the 12-hour time fields works (ints, LINEAR).
+
+## [performance] Cloud cost, quality tiers and benchmarking (2026-12-12)
+Headless `--background` EEVEE renders are not a viewport proxy: they cost 1.6 s per frame on an integrated Radeon even with no sky. Time real redraws in a GUI
+Blender (`bpy.ops.wm.redraw_timer(type='DRAW_WIN_SWAP')` inside a `temp_override` of the 3D view, shading RENDERED, from an `app.timers` callback). The Nishita world costs
+about 50 ms; the cloud layers cost about 1 s because the GPU evaluates every node, disabled or not: "Sun Samples" masks a sample's weight but not its noise, so a
+fixed topology means unused samples must be fed Detail 0 (and the warp noise detail capped by it). `World.probe_resolution` (128..4096, default 1024) is the cost of re-baking the
+world light probe whenever the sky changes; tier it. Only touch it on owned worlds. A sky that animates every frame is the worst case; a still sky redraws at scene speed.
