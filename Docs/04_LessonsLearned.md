@@ -222,3 +222,17 @@ review sheets. A full moon is 0.5 degrees across, about 2 px at 16 mm: aim a 80 
 A regex with several adjacent `\s*` quantifiers backtracks without bound on a failing paste (200 spaces never finished): collapse whitespace before matching. `datetime.fromtimestamp` rejects
 negative values on Windows: add timedelta to a UTC epoch datetime. Datablocks shared by name across scenes (a material, an image) get clobbered by the second scene: name them per scene or per size.
 A frame handler must never raise (it repeats every frame): catch, print once, keep going. When the Sky scene is the active scene, `context.scene.skyscape` is the Sky scene's own defaults: resolve the user scene first.
+
+## [performance] The world shader recompiled every frame: Nishita sun_rotation is a shader constant (2026-12-12)
+Symptom: every timelapse frame cost 300 to 450 ms more than a value change should, on any GPU (CPU-bound, so a fast GPU does not help).
+`--debug-gpu-shader-source "WOSkyScape*"` showed the whole world shader (about 0.5 MB of GLSL with the clouds) generated again per frame,
+differing only in `cons523`/`cons542`: EEVEE bakes the Nishita/Multiple Scattering node's **`sun_rotation` into the source as a constant**
+(sun elevation goes into the precomputed sky texture and uniforms). Fix: keep `sun_rotation` at 0 and put the azimuth in the node's
+`texture_mapping.rotation[2]` (a uniform): pixel-identical in EEVEE and Cycles (sign +, checked against the old path with the frame
+handler unregistered, or the handler converts the "old" render back). Draft timelapse 640 to 350 ms, Standard 900 to 530 ms per frame (laptop).
+Rule: before animating any node *property* (not a socket), diff the dumped shader source across two values; socket `default_value`s are uniforms.
+Benchmarking: Python output is lost when a GUI Blender is killed by a timeout (set `PYTHONUNBUFFERED=1`); renders run the frame handler,
+so unregister it to render a hand-set state. Unresolved: an **intermittent 70 s / 133 s redraw stall** (OpenGL and Vulkan, both tiers,
+with or without the shadow plane, frame 1 to 11, never in the synthetic benchmark). Same run conditions reproduced it four times in a row,
+then not at all; window focus was logged as background in the clean runs. Suspects: deferred shader optimization, GPU contention with
+another Blender, window occlusion. `scratch/probe8.py` reproduces it when it happens.

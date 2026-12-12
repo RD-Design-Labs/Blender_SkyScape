@@ -35,8 +35,12 @@ def aerosol_density(visibility_km: float) -> float:
 
 
 def _sun_rotation_rad(direction: Vec3) -> float:
-    """Nishita ``sun_rotation`` for a sun direction: its azimuth clockwise from +Y (0 puts the sun on +Y, 90 degrees on +X;
-    measured by rendering, the node's ``sun_direction`` property does not reflect it for the Nishita types)."""
+    """Nishita sun azimuth for a sun direction: clockwise from +Y (0 puts the sun on +Y, 90 degrees on +X; measured by
+    rendering, the node's ``sun_direction`` property does not reflect it for the Nishita types).
+
+    It is applied as the node's texture-mapping Z rotation, never as ``sun_rotation``: EEVEE bakes ``sun_rotation`` into the
+    world shader's source as a constant, so changing it compiles a new shader (about 0.5 MB of GLSL with the clouds) on every
+    frame, while the mapping rotation is a uniform. The two render pixel-identically in EEVEE and Cycles."""
     return math.atan2(direction[0], direction[1])
 
 
@@ -129,8 +133,11 @@ def update_world_time(
         sky = _n(world, sky_name)
         if abs(sky.sun_elevation - elevation_rad) > 1e-9:
             sky.sun_elevation = elevation_rad
-        if abs(sky.sun_rotation - rotation_rad) > 1e-9:
-            sky.sun_rotation = rotation_rad
+        if sky.sun_rotation != 0.0:  # 0.1.0 wrote the azimuth here (a shader constant): move it to the mapping
+            sky.sun_rotation = 0.0
+        mapping = sky.texture_mapping
+        if abs(mapping.rotation[2] - rotation_rad) > 1e-9:
+            mapping.rotation[2] = rotation_rad
     set_value(_n(world, "Night Factor").outputs[0], night_factor(sun_elevation_deg(z)))
     for name, vec in (("Sun Direction", sun_direction), ("Moon Direction", moon_direction)):
         node = _n(world, name)

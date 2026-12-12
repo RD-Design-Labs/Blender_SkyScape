@@ -131,3 +131,27 @@ The headless `--background` mode of the script is a regression check only (it me
 Visual: `Docs/renders/task20/tier_{draft,standard,high}.png` (`scripts/render_tier_compare.py`, EEVEE 960x540, same sky): the tiers show the same cloud layout; Draft has
 crisper, more contrasty clouds (fewer samples, less blur) and a soft hazy horizon where High shows the dark ground below it (single vs multiple scattering, from Task 16).
 **Looked at by Claude only; the tier look difference and the performance verdict are the owner's call.**
+
+### Performance pass (2026-12-12): component breakdown and the per-frame recompile
+`scripts/benchmark_viewport.py -- 6 breakdown` (laptop, AMD Radeon integrated, Blender 5.1.1, viewport 1453x895). ORBIT turns the view a hair
+(every pixel shaded again, sky unchanged); SUN moves the sun; CLOUD advances the cloud clock; SHADOW changes only the shadow plane.
+Measured **before** the recompile fix:
+
+| Row | ms/frame |
+|---|---|
+| scene alone, orbit | 45 |
+| world, orbit / sun move (Draft) / sun move (Standard) | 42 / 302 / 447 |
+| world + clouds, orbit (Draft / Standard) | 227 / 390 |
+| world + clouds, cloud clock (Draft / Standard) | 377 / 557 |
+| world + shadow plane: plane change / Sun lamp turn | 437 / 253 |
+| full, cloud clock (Draft / Standard) | 806 / 1114 |
+
+Findings: (1) any world edit cost about 250 ms (Draft) and 400 ms (Standard) because the world shader was **compiled again** each time
+the Nishita sun azimuth changed (see LessonsLearned); probe resolution made no difference (128 vs 1024: 300 vs 314 ms). (2) Clouds cost
+about 180 / 350 ms per resample (per pixel). (3) The shadow plane's noise is evaluated in the shadow-map pass whenever the sun or the plane
+changes (+200 ms per sun move; Detail 0 cuts it 60%, a constant alpha removes it); its size does not matter below about 3 km either way (the
+virtual shadow map already culls to the camera). (4) A View Layer Attribute node reading a Scene (or `Scene.skyscape` RNA path) property
+updates the viewport at no extra cost and does not edit the world; the world light probe then does **not** re-bake, shadows do follow.
+Real timelapse (`probe8`, frame_set + redraw, steady state) **after the fix**: Draft 640 to **350 ms**, Standard 900 to **530 ms** per
+frame. Full sky render new vs old azimuth path: max difference 2/255 (EEVEE) and 1/255 (Cycles), `Docs/renders/perf/azimuth_*`.
+The RTX 3080 desktop numbers are still to be run (`-- 8 breakdown` and `-- 8 none,timelapse-draft,timelapse-standard`).

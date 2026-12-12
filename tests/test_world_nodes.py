@@ -93,6 +93,26 @@ def test_nishita_sun_sits_in_the_requested_direction(world):
         assert _luminance(toward) > 5.0 * _luminance(away), (az, el)
 
 
+def test_sun_azimuth_turns_the_texture_mapping_not_sun_rotation(world):
+    """EEVEE bakes ``sun_rotation`` into the shader source as a constant, so writing it every frame compiles a new
+    half-megabyte world shader every frame. The azimuth goes into the node's texture mapping (a uniform) instead."""
+    build_world(world, STATE, "standard")
+    for az in (160.0, 20.0, 300.0):
+        update_world_time(world, _dir(az, 30.0), _dir(0, -60), IDENTITY, {})
+        for name in ("Atmosphere", "Atmosphere Lighting"):
+            sky = _node(world, name)
+            assert sky.sun_rotation == 0.0, (name, az)
+            assert sky.texture_mapping.rotation[2] == pytest.approx(math.atan2(*_dir(az, 30.0)[:2]), abs=1e-6), (name, az)
+
+
+def test_update_clears_a_sun_rotation_left_by_an_older_version(world):
+    build_world(world, STATE, "draft")
+    for name in ("Atmosphere", "Atmosphere Lighting"):
+        _node(world, name).sun_rotation = 1.2  # what 0.1.0 wrote
+    _time(world)
+    assert all(_node(world, name).sun_rotation == 0.0 for name in ("Atmosphere", "Atmosphere Lighting"))
+
+
 def test_night_layer_fades_with_sun_elevation(world):
     build_world(world, STATE, "standard")
     _time(world, sun_el=10.0)

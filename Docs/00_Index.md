@@ -46,7 +46,7 @@ skyscape/                 the extension (zip root for Blender Extensions)
 tests/                    one test file per skyscape/ module, flat
 scripts/make_astro_reference.py  dev-only reference generator (PyEphem) for tests/data/*.json
 scripts/bundle_zoneinfo.py        dev-only: copies tzdata zone files into skyscape/data/zoneinfo/
-scripts/benchmark_viewport.py  dev-only: viewport frame time per quality tier (GUI Blender, copy of a scene); render_tier_compare.py renders the tiers side by side
+scripts/benchmark_viewport.py  dev-only: viewport frame time per quality tier, `breakdown` (per component) and `timelapse-<tier>` (real frame handler) modes (GUI Blender, copy of a scene); render_tier_compare.py renders the tiers side by side
 scripts/make_validation_reference.py  dev-only: fresh PyEphem + USNO reference for tests/data/validation_reference.json
 scripts/validate_light_curve.py, render_validation_matrix.py, safety_check.py  dev-only Task 21 checks (see Docs/Done/validation-report.md)
 scripts/smoke_installed.py  dev-only: smoke path against the installed extension zip in a clean profile
