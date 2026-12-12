@@ -1,12 +1,19 @@
 """Dev-only: EEVEE frame time at 1920x1080 for each quality tier, with clouds, shadow plane and night sky built.
 Run on a COPY of a test scene (it edits the scene, never saves):
   blender --factory-startup <copy.blend> --python scripts/benchmark_viewport.py -- [frames] [draft,standard,high]
+  blender --factory-startup <copy.blend> --python scripts/benchmark_viewport.py -- 8 breakdown
+Tier names: draft, standard, high (full sky, the cloud clock advances each frame), ``none`` (the scene alone),
+``<tier>-world`` / ``<tier>-clouds`` (partial skies), ``timelapse-<tier>`` (the real add-on: Create Sky with the timelapse
+on, then ``frame_set`` each frame, so the frame handler moves sun, clouds, shadows and light exactly as in playback), and
+``breakdown``: a table that separates per-pixel shading (the view turns a hair each frame, the sky is unchanged) from
+the cost of a sky change (sun move, cloud clock, shadow plane), per component and tier.
 Without --background it times real Rendered-viewport redraws of the first 3D view (the number that matters) and
 quits Blender when done. With --background it times a 1-sample EEVEE render instead, which includes a large fixed
 per-render cost on small GPUs (measured 1.6 s with no sky at all), so treat it as a regression check only.
 Each frame advances the cloud clock, then redraws. Prints GPU name, median and 95th-percentile ms per frame and fps.
 """
 
+import contextlib
 import statistics
 import sys
 import time
@@ -61,11 +68,103 @@ def redraw() -> None:
         bpy.ops.wm.redraw_timer(type="DRAW_WIN_SWAP", iterations=1)
 
 
+def orbit(n: int) -> None:
+    """Turn the view a hair (alternating), so every pixel is shaded again while the sky stays unchanged."""
+    from mathutils import Quaternion
+
+    win = bpy.context.window_manager.windows[0]
+    area = next(a for a in win.screen.areas if a.type == "VIEW_3D")
+    r3d = area.spaces[0].region_3d
+    r3d.view_rotation = Quaternion((0.0, 0.0, 1.0), 0.002 * (1 if n % 2 else -1)) @ r3d.view_rotation
+
+
+def run_timelapse(tier: str) -> list[float]:
+    """The real add-on path: register, Create Sky (this scene) with the timelapse on, then step frames."""
+    import skyscape
+
+    with contextlib.suppress(ValueError):  # already registered by an earlier timelapse tier
+        skyscape.register()
+    sc = bpy.context.scene
+    settings = sc.skyscape
+    settings.scene_mode = "current_scene"
+    settings.quality = tier
+    settings.condition = 0.5
+    settings.tl_frame_start, settings.tl_frame_end = 1, 250
+    bpy.ops.skyscape.create_sky()
+    settings.tl_enabled = True
+    times = _time_steps(lambda n: sc.frame_set(60 + n))
+    bpy.ops.skyscape.remove_sky()
+    settings.tl_enabled = False
+    return times
+
+
+def breakdown() -> None:
+    """Per-component rows: ORBIT = per-pixel shading with an unchanged sky, SUN = the sun moves (Nishita and Sun lamp),
+    CLOUD = the cloud clock advances, SHADOW = only the shadow plane changes."""
+    from skyscape.sky.scene_setup import remove_sky
+
+    state = build_sky_state(0.5, 5)
+    rows = [
+        ("scene alone", "draft", (), "orbit"),
+        ("world", "draft", ("world",), "orbit"), ("world", "draft", ("world",), "sun"), ("world", "standard", ("world",), "sun"),
+        ("world+clouds", "draft", ("world", "clouds"), "orbit"), ("world+clouds", "standard", ("world", "clouds"), "orbit"),
+        ("world+clouds", "draft", ("world", "clouds"), "cloud"), ("world+clouds", "standard", ("world", "clouds"), "cloud"),
+        ("world+shadow", "draft", ("world", "shadow"), "shadow"), ("world+shadow", "draft", ("world", "shadow"), "sunlamp"),
+        ("full", "draft", ("world", "clouds", "shadow"), "cloud"), ("full", "standard", ("world", "clouds", "shadow"), "cloud"),
+    ]
+    for label, tier, parts, mode in rows:
+        handle = None
+        if parts:
+            handle = create_sky(bpy.context, "current_scene")
+            build_world(handle.world, state, tier)
+            if "clouds" in parts:
+                build_clouds(handle.world, state.layers, tier)
+            if "shadow" in parts:
+                build_shadow_plane(handle, state.layers, tier)
+            update_world_time(handle.world, hd(235.0, 40.0), (0.0, 0.0, -1.0), IDENTITY, {})
+
+        def step(n, handle=handle, parts=parts, mode=mode):
+            sun_dir = hd(235.0, 40.0 + 0.01 * n)
+            if mode == "orbit" or handle is None:
+                orbit(n)
+            elif mode == "sun":
+                update_world_time(handle.world, sun_dir, (0.0, 0.0, -1.0), IDENTITY, {})
+            elif mode == "sunlamp":  # the Sun lamp turns: every shadow map is drawn again, the shadow plane included
+                from mathutils import Vector
+
+                handle.sun.rotation_mode = "QUATERNION"
+                handle.sun.rotation_quaternion = Vector(sun_dir).to_track_quat("Z", "Y")
+            elif mode == "cloud":
+                update_clouds_time(handle.world, 5.0 * n, hd(235.0, 40.0))
+                if "shadow" in parts:
+                    update_shadow_plane(handle, 5.0 * n, hd(235.0, 40.0))
+            elif mode == "shadow":
+                update_shadow_plane(handle, 5.0 * n, hd(235.0, 40.0))
+
+        ms = statistics.median(_time_steps(step))
+        print(f"ROW {label:13s} {tier:8s} {mode:7s} median {ms:8.1f} ms ({1000.0 / ms:5.1f} fps)")
+        if handle is not None:
+            remove_sky(bpy.context)
+
+
+def _time_steps(step) -> list[float]:
+    times = []
+    for n in range(FRAMES + 3):
+        t0 = time.perf_counter()
+        step(n)
+        redraw()
+        if n >= 3:  # the first frames compile shaders
+            times.append((time.perf_counter() - t0) * 1000.0)
+    return times
+
+
 def run(tier: str) -> list[float]:
     """``tier`` is draft, standard, high (optionally ``-world`` or ``-clouds`` for a partial sky), or ``none``
     (no SkyScape sky: the scene's own cost, for comparison)."""
     if tier == "none":
         return _time_frames(None, None)
+    if tier.startswith("timelapse-"):
+        return run_timelapse(tier.partition("-")[2])
     tier, _, part = tier.partition("-")  # "draft-world" builds only the world, "draft-clouds" world + clouds
     handle = create_sky(bpy.context, "current_scene")
     state = build_sky_state(0.5, 5)
@@ -104,6 +203,15 @@ def _time_frames(handle, sun_dir) -> list[float]:
 
 def main() -> None:
     print("GPU:", gpu_name(), "| Blender", bpy.app.version_string, "| frames", FRAMES)
+    if not bpy.app.background:
+        win = bpy.context.window_manager.windows[0]
+        area = next(a for a in win.screen.areas if a.type == "VIEW_3D")
+        region = next(r for r in area.regions if r.type == "WINDOW")
+        print("Viewport:", region.width, "x", region.height, "px")
+    if TIERS == ["breakdown"]:
+        bpy.context.scene.render.engine = "BLENDER_EEVEE"
+        breakdown()
+        return
     for tier in TIERS:
         ms = run(tier)
         med = statistics.median(ms)
@@ -111,7 +219,7 @@ def main() -> None:
         # remove the sky between tiers so each starts clean
         from skyscape.sky.scene_setup import remove_sky
 
-        if tier != "none":
+        if tier != "none" and not tier.startswith("timelapse-"):
             remove_sky(bpy.context)
 
 
