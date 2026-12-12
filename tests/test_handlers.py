@@ -138,7 +138,7 @@ def test_save_and_reload_round_trip(addon):
     scene = bpy.context.scene
     assert len(_ours(bpy.app.handlers.frame_change_post)) == 1 and len(_ours(bpy.app.handlers.load_post)) == 1
     assert np.allclose(_sun_direction(scene), before, atol=1e-5)
-    stars = bpy.data.images.get("SkyScape Star Map")
+    stars = next(i for i in bpy.data.images if i.name.startswith("SkyScape Star Map"))
     assert stars is not None
     pixels = np.empty(len(stars.pixels), np.float32)
     stars.pixels.foreach_get(pixels)
@@ -164,3 +164,25 @@ def test_playback_of_100_frames_stays_inside_the_realtime_budget_in_python(ui_sc
         handlers.frame_change_handler(ui_scene)
     per_update_ms = (time.perf_counter() - start) * 1000.0 / 100.0
     assert per_update_ms < 25.0, f"{per_update_ms:.2f} ms per update"
+
+
+def test_handler_survives_a_reversed_frame_range(ui_scene):
+    """Review finding: start 100, end 50 made TimelapseSpec raise on every frame change."""
+    bpy.ops.skyscape.create_sky()
+    s = ui_scene.skyscape
+    s.tl_enabled = True
+    s.tl_frame_start, s.tl_frame_end = 100, 50
+    handlers.frame_change_handler(ui_scene)  # must not raise
+    assert driver.timelapse_spec(s, 100, 50) is None
+
+
+def test_handler_survives_a_node_the_user_deleted(ui_scene, capsys):
+    """Review finding: one deleted node in the SkyScape world raised KeyError on every frame; now it logs once."""
+    bpy.ops.skyscape.create_sky()
+    handle = find_owned(bpy.context)
+    handle.world.node_tree.nodes.remove(handle.world.node_tree.nodes["SkyScape Sun Direction"])
+    handlers._reported.clear()
+    handlers.frame_change_handler(ui_scene)
+    handlers.frame_change_handler(ui_scene)
+    out = capsys.readouterr().out
+    assert out.count("SkyScape: could not update the sky") == 1

@@ -146,3 +146,16 @@ def test_day_readout_normal_and_polar():
     assert driver.day_readout(polar) == ["Polar day: the sun does not set"]
     night = make_settings(latitude_deg=78.2232, longitude_deg=15.6267, timezone="Arctic/Longyearbyen", month=12)
     assert driver.day_readout(night) == ["Polar night: the sun does not rise"]
+
+
+def test_haze_override_changes_the_visibility_the_sky_is_built_with(ui_scene):
+    """Review finding: the Haze override wrote state.haze, which nothing rendered, so dragging it did nothing visible."""
+    s = ui_scene.skyscape
+    s.use_haze_override = True
+    s.haze = 0.1
+    clear = driver.effective_state(s).visibility_km
+    s.haze = 0.9
+    hazy = driver.effective_state(s).visibility_km
+    assert hazy < clear
+    s.use_visibility_override, s.visibility_km = True, 33.0
+    assert driver.effective_state(s).visibility_km == pytest.approx(33.0)  # an explicit visibility still wins

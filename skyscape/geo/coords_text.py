@@ -52,6 +52,7 @@ def _value(match: re.Match, i: int) -> tuple[float, str | None] | None:
 
 
 def _parse_pair(text: str) -> tuple[float, float] | None:
+    text = re.sub(r"\s+", " ", text)  # runs of whitespace make the pair regex backtrack without bound
     m = _PAIR.match(text)
     if not m:
         return None

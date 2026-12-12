@@ -217,3 +217,8 @@ world light probe whenever the sky changes; tier it. Only touch it on owned worl
 ## [validation] Render cost and checks (2026-12-12)
 In the Sky-scene mode an EEVEE background render costs 90 to 190 s per frame on an integrated Radeon (384x216, 4 samples) while the Rendered viewport redraws in about 0.7 s and Cycles CPU takes 5 s: use Cycles for
 review sheets. A full moon is 0.5 degrees across, about 2 px at 16 mm: aim a 80 mm camera at it to check it exists. Blender flips `images["Viewer Node"].has_data` by itself, so a datablock diff needs a no-action control run.
+
+## [review] Final review findings worth remembering (2026-12-12)
+A regex with several adjacent `\s*` quantifiers backtracks without bound on a failing paste (200 spaces never finished): collapse whitespace before matching. `datetime.fromtimestamp` rejects
+negative values on Windows: add timedelta to a UTC epoch datetime. Datablocks shared by name across scenes (a material, an image) get clobbered by the second scene: name them per scene or per size.
+A frame handler must never raise (it repeats every frame): catch, print once, keep going. When the Sky scene is the active scene, `context.scene.skyscape` is the Sky scene's own defaults: resolve the user scene first.

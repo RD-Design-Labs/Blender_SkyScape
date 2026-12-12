@@ -31,10 +31,11 @@ def shadow_layers(layers: tuple[CloudLayer, ...]) -> list[CloudLayer]:
 
 
 def _build_material(layers: list[CloudLayer], quality: Quality, user_scene_name: str) -> "bpy.types.Material":
-    old = bpy.data.materials.get(MATERIAL_NAME)
+    name = f"{MATERIAL_NAME} {user_scene_name}"  # one per user scene: another scene's sky must keep its own
+    old = bpy.data.materials.get(name)
     if old is not None and old.get(OWNED_PROP):
         bpy.data.materials.remove(old)
-    mat = bpy.data.materials.new(MATERIAL_NAME)
+    mat = bpy.data.materials.new(name)
     mat[OWNED_PROP] = True
     mat[FOR_SCENE_PROP] = user_scene_name
     tree = mat.node_tree

@@ -217,3 +217,28 @@ def test_no_shadow_layers_makes_a_clear_plane(rig):
     build_shadow_plane(handle, (_layer("cirrus", altitude=9000.0),), "draft")  # cirrus casts no shadow
     update_shadow_plane(handle, 0.0, d)
     assert _contrast(_render(scene)) < 0.02
+
+
+def test_two_scenes_keep_their_own_shadow_materials():
+    """Review finding: building scene B's shadow plane removed scene A's material, so A's per-frame update raised."""
+    import types
+
+    from skyscape.sky.cloudmodel import CloudLayer
+    from skyscape.sky.scene_setup import create_sky, remove_sky
+    from skyscape.sky.shadow_plane import build_shadow_plane, update_shadow_plane
+
+    layers = (CloudLayer("cumulus", 1500.0, 600.0, 0.5, 10.0, 270.0, 3),)
+    scene_a = bpy.data.scenes.new("Shadow A")
+    scene_b = bpy.data.scenes.new("Shadow B")
+    ctx_a, ctx_b = types.SimpleNamespace(scene=scene_a, window=None), types.SimpleNamespace(scene=scene_b, window=None)
+    try:
+        handle_a, handle_b = create_sky(ctx_a), create_sky(ctx_b)
+        build_shadow_plane(handle_a, layers, "draft")
+        build_shadow_plane(handle_b, layers, "draft")
+        update_shadow_plane(handle_a, 10.0, (0.0, 0.6, 0.8))  # raised AttributeError before the fix
+        assert handle_a.shadow_plane.data.materials[0] != handle_b.shadow_plane.data.materials[0]
+    finally:
+        remove_sky(ctx_a)
+        remove_sky(ctx_b)
+        bpy.data.scenes.remove(scene_a)
+        bpy.data.scenes.remove(scene_b)

@@ -313,3 +313,17 @@ def test_a_world_we_do_not_own_keeps_its_probe_resolution(world):
     world.probe_resolution = "2048"
     build_world(world, build_sky_state(0.5, 5), "draft")
     assert world.probe_resolution == "2048"
+
+
+def test_star_maps_of_different_qualities_coexist():
+    """Review finding: one global star map was removed and re-baked whenever another scene used another quality."""
+    from skyscape.sky.night_nodes import forget_star_image, star_image
+
+    forget_star_image()
+    try:
+        draft = star_image("draft")
+        standard = star_image("standard")
+        assert draft.name in bpy.data.images and tuple(draft.size) == (2048, 1024)
+        assert tuple(standard.size) == (4096, 2048)
+    finally:
+        forget_star_image()

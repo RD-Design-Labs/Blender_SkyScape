@@ -23,6 +23,7 @@ DayStatus = Literal["normal", "polar_day", "polar_night"]
 
 SUNRISE_ELEVATION_DEG = -0.833
 _UNIX_EPOCH_JD = 2440587.5
+_UNIX_EPOCH_DT = datetime(1970, 1, 1, tzinfo=UTC)  # not fromtimestamp: it rejects negative values on Windows
 
 
 @dataclass(frozen=True)
@@ -50,7 +51,7 @@ class SolarEvents:
 
 
 def _from_jd(jd: float) -> datetime:
-    return datetime.fromtimestamp((jd - _UNIX_EPOCH_JD) * 86400.0, UTC)
+    return _UNIX_EPOCH_DT + timedelta(seconds=(jd - _UNIX_EPOCH_JD) * 86400.0)
 
 
 def _crossing(elevation: Callable[[float], float], jd_lo: float, jd_hi: float, threshold: float, rising: bool) -> float | None:

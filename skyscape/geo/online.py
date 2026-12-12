@@ -7,6 +7,7 @@ message fit to show in the UI; nothing here lets a network error escape as anoth
 The transport is injectable (``Transport = Callable[[str], bytes]``) so tests never touch the network.
 """
 
+import http.client
 import json
 import urllib.error
 import urllib.parse
@@ -43,7 +44,7 @@ def _fetch_json(url: str, transport: Transport) -> dict:
         raw = transport(url)
     except OnlineError:
         raise
-    except (OSError, urllib.error.URLError, TimeoutError) as exc:
+    except (OSError, urllib.error.URLError, TimeoutError, http.client.HTTPException) as exc:
         raise OnlineError("Could not reach the lookup service. Check your internet connection, or pick the place from the offline list.") from exc
     try:
         data = json.loads(raw)

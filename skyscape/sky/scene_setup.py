@@ -66,7 +66,7 @@ def _owned_for(collection_of_ids, user_scene: "bpy.types.Scene"):
     return [d for d in collection_of_ids if is_owned(d) and d.get(FOR_SCENE_PROP) == user_scene.name]
 
 
-def _resolve_user_scene(context: "bpy.types.Context") -> "bpy.types.Scene":
+def resolve_user_scene(context: "bpy.types.Context") -> "bpy.types.Scene":
     """The user's scene: ``context.scene``, unless that is a Sky scene, in which case the scene it is attached to."""
     scene = context.scene
     if is_owned(scene):
@@ -85,7 +85,7 @@ def _find_role(objects, role: str):
 
 def find_owned(context: "bpy.types.Context") -> SkyHandle | None:
     """The sky SkyScape owns for the user's scene, or ``None`` when there is none."""
-    user = _resolve_user_scene(context)
+    user = resolve_user_scene(context)
     sky_scene = user.background_set if is_owned(user.background_set) else None
     if sky_scene is None:
         found = _owned_for(bpy.data.scenes, user)
@@ -151,7 +151,7 @@ def create_sky(context: "bpy.types.Context", mode: Literal["sky_scene", "current
     """
     if mode not in (SCENE_MODE_SKY_SCENE, SCENE_MODE_CURRENT_SCENE):
         raise ValueError(f"unknown scene mode {mode!r}")
-    user = _resolve_user_scene(context)
+    user = resolve_user_scene(context)
     existing = find_owned(context)
     if existing is not None and existing.mode != mode:
         raise RuntimeError(f"a sky already exists in {existing.mode!r} mode; remove it before switching to {mode!r}")
@@ -201,17 +201,17 @@ def remove_sky(context: "bpy.types.Context") -> None:
     Idempotent. Deletes only tagged datablocks. A user object that was placed inside the Sky scene or the tagged
     collection is not deleted: the container is kept (and still tagged) in that case.
     """
-    user = _resolve_user_scene(context)
+    user = resolve_user_scene(context)
     handle = find_owned(context)
     owned_scenes = {s.name for s in _owned_for(bpy.data.scenes, user)}
     if handle is not None and handle.mode == SCENE_MODE_SKY_SCENE and handle.scene is not None and is_owned(handle.scene):
         owned_scenes.add(handle.scene.name)
 
     # 1. Give the user's scene back its own pointers, but only if they still point at our datablocks.
-    if is_owned(user.world):
+    if user.world is None or is_owned(user.world):  # None: the user deleted the SkyScape world first
         previous = user.get(PREV_WORLD_PROP)
         user.world = previous if isinstance(previous, bpy.types.World) else None
-    if user.background_set is not None and is_owned(user.background_set):
+    if is_owned(user.background_set):
         previous = user.get(PREV_BACKGROUND_PROP)
         user.background_set = previous if isinstance(previous, bpy.types.Scene) else None
     for prop in (PREV_WORLD_PROP, PREV_BACKGROUND_PROP):
@@ -256,7 +256,10 @@ def remove_sky(context: "bpy.types.Context") -> None:
         bpy.data.scenes.remove(scene)
 
     # 4. Delete owned worlds that nothing the user owns points at any more.
-    for world in _owned_for(list(bpy.data.worlds), user):
+    candidates = _owned_for(list(bpy.data.worlds), user)
+    if handle is not None and handle.world is not None and is_owned(handle.world) and handle.world not in candidates:
+        candidates.append(handle.world)  # found through the handle even if the user renamed the scene
+    for world in candidates:
         if user.world != world:
             bpy.data.worlds.remove(world)
 

@@ -344,3 +344,24 @@ def test_two_user_scenes_keep_separate_skies(user_file):
     assert user_file.background_set is None
     remove_sky(FakeContext(second))
     assert owned_datablocks() == []
+
+
+def test_remove_restores_the_users_world_even_if_the_skyscape_world_was_deleted_first(user_file):
+    """Review finding: deleting the SkyScape world in the Outliner left the scene with no world after Remove."""
+    scene = bpy.context.scene
+    mine = scene.world
+    handle = create_sky(bpy.context)
+    bpy.data.worlds.remove(handle.world)
+    assert scene.world is None
+    remove_sky(bpy.context)
+    assert scene.world == mine
+
+
+def test_remove_after_the_user_renamed_the_scene_leaves_nothing_behind(user_file):
+    """Review finding: a renamed scene made the world and the shared images unremovable."""
+    before_counts = counts()
+    create_sky(bpy.context)
+    bpy.context.scene.name = "Renamed Shot"
+    remove_sky(bpy.context)
+    assert owned_datablocks() == []
+    assert counts() == before_counts

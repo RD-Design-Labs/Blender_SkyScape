@@ -18,6 +18,7 @@ copyright = ["2026 RDdesignlabs"]
 # the code does not use; the reason must be 64 characters or fewer.
 [permissions]
 network = "Optional city lookup by name"
+clipboard = "Paste coordinates from the clipboard"
 
 [build]
 paths_exclude_pattern = ["__pycache__/", "*.pyc"]

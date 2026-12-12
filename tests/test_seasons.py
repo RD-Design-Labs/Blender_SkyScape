@@ -37,3 +37,15 @@ def test_season_after_picks_the_nearest_upcoming():
 def test_unknown_season_is_rejected():
     with pytest.raises(ValueError):
         next_season(datetime(2026, 1, 1, tzinfo=UTC), "midsummer")  # type: ignore[arg-type]
+
+
+def test_dates_before_1970_work_on_every_platform():
+    """Review finding: datetime.fromtimestamp rejects negative timestamps on Windows, so pre-1970 dates crashed."""
+    from datetime import date
+
+    from skyscape.astro.events import solar_events
+    from skyscape.astro.moon import moon_events
+
+    assert next_season(datetime(1965, 1, 1, tzinfo=UTC), "march_equinox").year == 1965
+    assert solar_events(date(1965, 6, 21), 51.5, 0.0, UTC).sunrise is not None
+    assert moon_events(date(1960, 5, 1), 51.5, 0.0, UTC).transit is not None

@@ -148,3 +148,16 @@ def test_default_transport_sets_timeout_and_generic_agent(monkeypatch):
 def test_default_transport_refuses_non_https():
     with pytest.raises(OnlineError):
         online.default_transport("file:///etc/passwd")
+
+
+@pytest.mark.parametrize("error", [__import__("http.client").client.IncompleteRead(b"x"), __import__("http.client").client.BadStatusLine("x")])
+def test_http_protocol_errors_degrade_to_a_message(error):
+    """Review finding: http.client errors escaped as raw exceptions instead of OnlineError."""
+
+    def broken(_url):
+        raise error
+
+    with pytest.raises(OnlineError):
+        online.lookup_place("Seattle", transport=broken)
+    with pytest.raises(OnlineError):
+        online.lookup_elevation_tz(47.6, -122.3, transport=broken)
