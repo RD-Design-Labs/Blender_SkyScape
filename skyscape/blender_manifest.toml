@@ -5,6 +5,7 @@ version = "0.1.0"
 name = "SkyScape"
 tagline = "Real-Earth skies from a place and time"
 maintainer = "RDdesignlabs"
+website = "https://github.com/RD-Design-Labs/Blender_SkyScape"
 type = "add-on"
 
 tags = ["Lighting", "Render", "Animation"]
