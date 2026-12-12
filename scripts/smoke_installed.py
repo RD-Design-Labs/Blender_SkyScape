@@ -5,7 +5,6 @@ Prints SMOKE PASS when create sky, change time and remove sky all work and leave
 """
 
 import sys
-import types
 
 import bpy
 
@@ -25,7 +24,7 @@ assert sky is not None and sky.name.startswith("SkyScape")
 sun_dirs = [n for n in sc.world.node_tree.nodes if n.name.endswith("Sun Direction")]
 z_morning = sun_dirs[0].inputs["Z"].default_value
 s.hour12, s.meridiem = 12, "PM"
-z_noon = [n for n in sc.world.node_tree.nodes if n.name.endswith("Sun Direction")][0].inputs["Z"].default_value
+z_noon = next(n for n in sc.world.node_tree.nodes if n.name.endswith("Sun Direction")).inputs["Z"].default_value
 print("SUN Z morning", round(z_morning, 3), "noon", round(z_noon, 3))
 assert z_noon > z_morning > -0.2
 bpy.ops.skyscape.remove_sky()
