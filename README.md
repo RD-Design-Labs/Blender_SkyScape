@@ -5,29 +5,51 @@ date and time (or jump to golden hour, blue hour, a solstice), and get matching 
 stars, with the light tinted, scaled and softened correctly. Built for timelapses: clouds drift with the wind
 and the light follows the sun, with no keyframing.
 
-**Status: pre-alpha, in design/early implementation.** Nothing here is usable yet.
+**Status: 0.1.0, first release candidate.** Usable end to end; visual refinement is ongoing (see [CHANGELOG.md](CHANGELOG.md)).
+
+## Install
+Download the extension zip (or build it, see below), then in Blender: Edit > Preferences > Get Extensions > the drop-down
+(top right) > Install from Disk. Enable **SkyScape**. The panel is in the 3D Viewport sidebar (press N), tab **SkyScape**.
+
+## Quick start
+1. Open the SkyScape tab and press **Create Sky**. A separate "SkyScape Sky" scene is shown behind your scene (Background Set) with a Sun light; your own scene is not edited.
+2. **Place:** search a city (offline), paste coordinates, open the map, or (optional) look a place up online.
+3. **Time:** set the date and clock (or solar) time, or pick an event: sunrise, golden hour, blue hour, a solstice, a full moon.
+4. **Sky:** drag the Sky Condition slider from clear to overcast; the seed changes the cloud pattern. Quality (Draft, Standard, High) trades speed for detail.
+5. **Timelapse:** in the Time panel, enable Timelapse to run the sky through a span of time with the timeline; the clouds drift with the wind.
+6. **Remove Sky** puts your scene back exactly as it was.
+
+SkyScape outputs physical light and does no exposure: set your camera or view exposure yourself.
+
+## Build from source
+```
+blender --command extension build --source-dir skyscape --output-dir dist
+```
 
 - Blender 5.0 or later, EEVEE (realtime) and Cycles.
 - Free and open source, GPL-3.0-or-later. See [LICENSE](LICENSE).
 - Design: [Docs/superpowers/specs/2026-12-11-skyscape-design.md](Docs/superpowers/specs/2026-12-11-skyscape-design.md)
 
 ## Data sources and credits
-*(Filled in as data is bundled: map provider.)*
+Everything below ships inside the add-on (about 0.5 MB of data); nothing is downloaded at run time except the optional online city lookup.
 
 - **Cities:** [GeoNames](https://www.geonames.org/) (`cities15000`, `admin1CodesASCII`), licensed CC BY 4.0: cities of at
   least 100,000 people plus national capitals, in `skyscape/data/cities.csv.gz`, built by `scripts/build_city_db.py`.
 
 - **Stars:** Yale Bright Star Catalogue, 5th revised edition (Hoffleit and Warren, 1991; CDS catalogue V/50), public
   domain, 9,096 stars with J2000 position, V magnitude and B-V. Fetched as `bsc5.dat` from the Harvard CfA
-  mirror (<http://tdc-www.harvard.edu/catalogs/bsc5.dat.gz>) and packed by `scripts/build_star_catalog.py`.
+  mirror (<http://tdc-www.harvard.edu/catalogs/bsc5.dat.gz>) and packed into `skyscape/data/stars.bin` by `scripts/build_star_catalog.py`.
 - **Milky Way:** NASA/Goddard Space Flight Center Scientific Visualization Studio, "Deep Star Maps 2020"
-  (<https://svs.gsfc.nasa.gov/4851/>), `starmap_2020_4k_print.jpg` (1024x512, celestial coordinates), public
+  (<https://svs.gsfc.nasa.gov/4851/>), `starmap_2020_4k_print.jpg` (1024x512, celestial coordinates; shipped as `skyscape/data/milkyway.jpg`), public
   domain. Credit: NASA/GSFC SVS; Gaia DR2: ESA/Gaia/DPAC; Hipparcos and Tycho catalogues (ESA).
 - **Moon:** NASA/Goddard Space Flight Center Scientific Visualization Studio, "CGI Moon Kit"
-  (<https://svs.gsfc.nasa.gov/4720/>), `lroc_color_poles_1k.jpg` (1024x512, equirectangular colour map, public domain).
+  (<https://svs.gsfc.nasa.gov/4720/>), `lroc_color_poles_1k.jpg` (1024x512, equirectangular colour map; shipped as `skyscape/data/moon.jpg`), public domain.
   Credit: NASA/GSFC/Arizona State University (LROC).
 - **Time zones:** IANA tz database (public domain), compiled files from the `tzdata` Python package, in
   `skyscape/data/zoneinfo/`.
+- **Online city lookup (optional, off unless you press the button):** [Open-Meteo geocoding API](https://open-meteo.com/en/docs/geocoding-api)
+  (data from GeoNames, CC BY 4.0). Only the text you typed is sent.
+- **Astronomy:** the algorithms are from Jean Meeus, *Astronomical Algorithms*; tests are checked against PyEphem and the US Naval Observatory (dev only, not shipped).
 
 ## Development
 See [CLAUDE.md](CLAUDE.md) for conventions and [Docs/05_Testing.md](Docs/05_Testing.md) for running the tests.

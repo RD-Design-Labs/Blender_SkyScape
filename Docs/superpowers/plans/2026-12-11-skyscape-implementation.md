@@ -372,10 +372,10 @@ Mapping (S5.5): clear/few gives thin cirrus plus small cumulus; scattered/broken
 
 **Files:** Modify `skyscape/blender_manifest.toml` (website, final tagline), `README.md` (credits, install, usage), add `CHANGELOG.md`; Test `tests/test_package.py` (extend).
 
-- [ ] **Step 1: Tests.** `test_every_bundled_dataset_is_credited_in_readme`; `test_extension_zip_size_under_budget` (build with `blender --command extension build --source-dir skyscape --output-dir dist`, assert under 10 MB and report the number); `test_permissions_match_code`: the manifest `network` permission exists if and only if `skyscape/geo/online.py` is imported by the package.
-- [ ] **Step 2:** Run, extend, run; build and install the zip into a clean Blender profile and run the smoke path: create sky, change time, remove sky.
+- [x] **Step 1: Tests.** `test_every_bundled_dataset_is_credited_in_readme`; `test_extension_zip_size_under_budget` (build with `blender --command extension build --source-dir skyscape --output-dir dist`, assert under 10 MB and report the number); `test_permissions_match_code`: the manifest `network` permission exists if and only if `skyscape/geo/online.py` is imported by the package.
+- [x] **Step 2:** Run, extend, run; build and install the zip into a clean Blender profile and run the smoke path: create sky, change time, remove sky.
 - [ ] **Step 3:** With the owner: create the public GitHub repository under the RDdesignlabs account, add the remote, push `main`, and decide whether to submit to the Blender Extensions platform. Do not create or push anything public before the owner confirms the account and repository name.
-- [ ] **Step 4:** Commit `chore: release 0.1.0`.
+- [x] **Step 4:** Commit `chore: release 0.1.0`.
 
 ---
 
