@@ -40,9 +40,30 @@ def _context_for(scene):
     return types.SimpleNamespace(scene=scene, window=None)
 
 
+_reported: set[tuple[str, str]] = set()  # (scene, message) already printed, so a broken sky logs once instead of every frame
+
+
+def _report_once(scene, exc: Exception) -> None:
+    key = (scene.name, f"{type(exc).__name__}: {exc}")
+    if key not in _reported:
+        _reported.add(key)
+        print(f"SkyScape: could not update the sky of scene {scene.name!r} ({key[1]}). Press Update Sky to rebuild it.")
+
+
 @persistent
 def frame_change_handler(scene, _depsgraph=None) -> None:
-    """Move the sky of ``scene`` to the moment its frame stands for. Does nothing for scenes without a SkyScape sky."""
+    """Move the sky of ``scene`` to the moment its frame stands for. Does nothing for scenes without a SkyScape sky.
+
+    A failure (a node the user deleted, a bad time zone) is printed once per scene and message, never raised: an
+    exception here would repeat on every frame change.
+    """
+    try:
+        _drive_sky(scene)
+    except Exception as exc:
+        _report_once(scene, exc)
+
+
+def _drive_sky(scene) -> None:
     settings = getattr(scene, "skyscape", None)
     if settings is None or is_owned(scene):  # a Sky scene is driven through the user's scene it is attached to
         return
@@ -69,7 +90,10 @@ def load_post_handler(_filepath=None) -> None:
             continue
         handle = find_owned(_context_for(scene))
         if handle is not None:
-            driver.build_sky(handle, settings)
+            try:
+                driver.build_sky(handle, settings)
+            except Exception as exc:  # one broken scene must not stop the others from being rebuilt
+                _report_once(scene, exc)
 
 
 _HANDLERS = (("frame_change_post", frame_change_handler), ("load_post", load_post_handler))

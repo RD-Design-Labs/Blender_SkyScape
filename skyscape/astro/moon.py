@@ -19,6 +19,7 @@ from .timeutil import delta_t_seconds, julian_day, local_sidereal_deg
 
 _J2000_JD = 2451545.0
 _UNIX_EPOCH_JD = 2440587.5
+_UNIX_EPOCH_DT = datetime(1970, 1, 1, tzinfo=UTC)  # not fromtimestamp: it rejects negative values on Windows
 _EARTH_RADIUS_KM = 6378.14
 _MOON_RADIUS_KM = 1737.4
 _AU_KM = 149597870.7
@@ -107,7 +108,7 @@ class _Geocentric:
 
 
 def _from_jd(jd: float) -> datetime:
-    return datetime.fromtimestamp((jd - _UNIX_EPOCH_JD) * 86400.0, UTC)
+    return _UNIX_EPOCH_DT + timedelta(seconds=(jd - _UNIX_EPOCH_JD) * 86400.0)
 
 
 def _wrap180(angle_deg: float) -> float:

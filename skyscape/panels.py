@@ -12,7 +12,7 @@ from .astro.moon import moon_position
 from .astro.timeutil import julian_day
 from .sky import driver
 from .sky.cloudmodel import okta_label
-from .sky.scene_setup import find_owned
+from .sky.scene_setup import find_owned, resolve_user_scene
 
 _CATEGORY = "SkyScape"
 
@@ -24,7 +24,8 @@ class _Base:
 
 
 def _settings(context):
-    return context.scene.skyscape
+    """The settings of the user's scene, even when the Sky scene is the active one."""
+    return resolve_user_scene(context).skyscape
 
 
 def _lines(layout, lines):

@@ -167,3 +167,15 @@ def test_changing_time_updates_sun_and_world_without_rebuilding_nodes(ui_scene):
     assert {n.name: n.as_pointer() for n in tree.nodes} == nodes_before
     assert tuple(handle.sun.rotation_quaternion) != sun_before
     assert tree.nodes["SkyScape Atmosphere"].sun_elevation != sky_before
+
+
+def test_operators_use_the_users_settings_when_the_sky_scene_is_active(ui_scene):
+    """Review finding: with the Sky scene active, operators and panels read that scene's default settings."""
+    from skyscape import panels
+
+    ui_scene.skyscape.latitude_deg = -33.9
+    bpy.ops.skyscape.create_sky()
+    handle = find_owned(bpy.context)
+    with bpy.context.temp_override(scene=handle.scene):
+        assert operators._settings(bpy.context).latitude_deg == pytest.approx(-33.9)
+        assert panels._settings(bpy.context).latitude_deg == pytest.approx(-33.9)

@@ -59,3 +59,13 @@ def test_edge_values_are_accepted():
 
 def test_non_string_input_is_none():
     assert parse_coordinates(None) is None  # type: ignore[arg-type]
+
+
+def test_pathological_whitespace_does_not_freeze_the_parser():
+    """Review finding: runs of whitespace made the pair regex backtrack for minutes (200 spaces never finished)."""
+    import time
+
+    start = time.perf_counter()
+    assert parse_coordinates("47.6" + " " * 300 + "x") is None
+    assert parse_coordinates("47.6" + " " * 300 + "-122.3") == pytest.approx((47.6, -122.3))
+    assert time.perf_counter() - start < 1.0

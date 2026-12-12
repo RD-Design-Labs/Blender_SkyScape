@@ -67,7 +67,9 @@ def test_network_permission_declared_exactly_because_code_uses_it():
     assert _network_modules() == {"geo/online.py"}  # only the optional lookup touches the network
     assert "network" in permissions
     assert 0 < len(permissions["network"]) <= 64
-    assert set(permissions) == {"network"}  # no file, clipboard or other permission without code that needs it
+    # clipboard: the Paste Coordinates operator reads window_manager.clipboard. Nothing else (files, camera, microphone) is declared.
+    assert set(permissions) == {"network", "clipboard"}
+    assert 0 < len(permissions["clipboard"]) <= 64
 
 
 def test_every_bundled_dataset_is_credited_in_readme():

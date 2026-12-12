@@ -20,6 +20,7 @@ GALACTIC_CENTRE_DEC_DEG = -28.93617
 MIN_CORE_ELEVATION_DEG = 10.0
 ASTRONOMICAL_NIGHT_SUN_DEG = -18.0
 _UNIX_EPOCH_JD = 2440587.5
+_UNIX_EPOCH_DT = datetime(1970, 1, 1, tzinfo=UTC)  # not fromtimestamp: it rejects negative values on Windows
 
 
 @dataclass(frozen=True)
@@ -40,7 +41,7 @@ def core_elevation_deg(jd_ut: float, lat_deg: float, lon_deg: float) -> float:
 
 
 def _from_jd(jd: float) -> datetime:
-    return datetime.fromtimestamp((jd - _UNIX_EPOCH_JD) * 86400.0, UTC)
+    return _UNIX_EPOCH_DT + timedelta(seconds=(jd - _UNIX_EPOCH_JD) * 86400.0)
 
 
 def milky_way_core_window(day: date, lat_deg: float, lon_deg: float, tz: tzinfo) -> MilkyWayWindow | None:

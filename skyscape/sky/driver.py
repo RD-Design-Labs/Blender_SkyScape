@@ -30,7 +30,7 @@ from ..astro.timeutil import julian_day
 from ..geo.tz import get_tz, local_to_utc, offset_label
 from ..timeline import TimelapseSpec
 from .cloud_nodes import build_clouds, update_clouds_time
-from .cloudmodel import CloudLayer, Locks, SkyState, build_sky_state, effective_cloud_cover
+from .cloudmodel import VISIBILITY_RANGE_KM, CloudLayer, Locks, SkyState, build_sky_state, effective_cloud_cover
 from .lighting import SunLight, kelvin_to_rgb, sun_light
 from .scene_setup import SkyHandle
 from .shadow_plane import build_shadow_plane, update_shadow_plane
@@ -206,12 +206,14 @@ def effective_state(settings) -> SkyState:
             dataclasses.replace(layer, wind_speed_ms=float(settings.wind_speed_ms), wind_direction_deg=float(settings.wind_direction_deg))
             for layer in layers
         )
-    return dataclasses.replace(
-        state,
-        layers=layers,
-        visibility_km=float(settings.visibility_km) if settings.use_visibility_override else state.visibility_km,
-        haze=float(settings.haze) if settings.use_haze_override else state.haze,
-    )
+    visibility, haze = state.visibility_km, state.haze
+    if settings.use_haze_override:
+        haze = float(settings.haze)
+        low, high = VISIBILITY_RANGE_KM  # the sky is drawn from visibility alone, so haze is turned into it (the inverse of the model's own mapping)
+        visibility = low * (high / low) ** (1.0 - haze)
+    if settings.use_visibility_override:
+        visibility = float(settings.visibility_km)
+    return dataclasses.replace(state, layers=layers, visibility_km=visibility, haze=haze)
 
 
 def sun_overrides(settings) -> SunOverrides:
@@ -355,6 +357,8 @@ def no_event_message(settings, name: str) -> str:
 
 def timelapse_spec(settings, frame_start: int, frame_end: int) -> TimelapseSpec | None:
     """The timelapse the settings describe over the given frames, or ``None`` if its start or end event does not occur."""
+    if int(frame_end) <= int(frame_start):
+        return None  # a reversed or empty frame range has no timelapse
     tz = zone(settings)
     day = settings_date(settings)
     events = solar_events_for(settings)

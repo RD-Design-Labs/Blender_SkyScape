@@ -113,3 +113,10 @@ def test_open_a_plain_csv(tmp_path):
     small = cities.CityDB.open(str(path))
     assert [c.name for c in small.search("zurich")] == ["Zürich"]
     assert small.nearest(0.0, 0.0).name == "Zürich"
+
+
+def test_fold_keeps_non_latin_letters():
+    """Review finding: fold deleted every non-Latin letter, so a Cyrillic, Greek or Japanese query folded to nothing."""
+    assert cities.fold("Москва") == ["москва"]
+    assert cities.fold("東京") == ["東京"]
+    assert cities.fold("São Paulo") == ["sao", "paulo"]

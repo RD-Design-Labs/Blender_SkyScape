@@ -17,7 +17,7 @@ from .geo import online
 from .geo.cities import City, CityDB, distance_km
 from .geo.coords_text import parse_coordinates
 from .sky import driver
-from .sky.scene_setup import create_sky, find_owned, remove_sky
+from .sky.scene_setup import create_sky, find_owned, remove_sky, resolve_user_scene
 
 transport = online.default_transport  # replaced in tests so no operator ever touches the network there
 _db: CityDB | None = None
@@ -33,7 +33,8 @@ def city_db() -> CityDB:
 
 
 def _settings(context):
-    return context.scene.skyscape
+    """The settings of the user's scene, even when the Sky scene is the active one."""
+    return resolve_user_scene(context).skyscape
 
 
 def _show_results(settings, cities: list[City]) -> None:

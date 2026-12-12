@@ -38,8 +38,7 @@ def forget_star_image() -> None:
     """Drop the cached star map (the next ``star_image`` call bakes again). For tests and size changes."""
     global _baked_ptr
     _baked_ptr = {}
-    image = bpy.data.images.get(owned_name("Star Map"))
-    if image is not None and image.get(OWNED_PROP):
+    for image in [i for i in bpy.data.images if i.get(OWNED_PROP) and i.name.startswith(owned_name("Star Map"))]:
         bpy.data.images.remove(image)
 
 
@@ -68,7 +67,7 @@ def star_image(quality: Quality) -> "bpy.types.Image":
     """The baked celestial star map (float, Non-Color), made once per session and reused by every world."""
     global BAKE_COUNT
     width, height = STAR_MAP_SIZE[quality]
-    name = owned_name("Star Map")
+    name = owned_name(f"Star Map {width}")  # one per size: scenes on different qualities must not rebuild each other's
     image = bpy.data.images.get(name)
     if image is not None and image.get(OWNED_PROP) and tuple(image.size) == (width, height):
         if _baked_ptr.get(name) == image.as_pointer():
