@@ -1,0 +1,353 @@
+{
+ "header": {
+  "tool": "PyEphem 4.2.1; USNO aa.usno.navy.mil rstt API",
+  "generated": "2026-12-12",
+  "note": "Geometric (pressure 0) topocentric az/el; USNO times are local minutes at the whole-hour offset."
+ },
+ "rows": [
+  {
+   "place": "Cape Town",
+   "lat_deg": -33.9249,
+   "lon_deg": 18.4241,
+   "utc": "2026-05-09T04:10:00",
+   "jd_ut": 2461169.673611111,
+   "sun_azimuth_deg": 79.70616976483859,
+   "sun_elevation_deg": -16.21361916499216,
+   "moon_azimuth_deg": 20.857319640163965,
+   "moon_elevation_deg": 74.66961559162787,
+   "moon_illuminated_fraction": 0.57151123046875
+  },
+  {
+   "place": "Cape Town",
+   "lat_deg": -33.9249,
+   "lon_deg": 18.4241,
+   "utc": "2026-07-30T13:25:00",
+   "jd_ut": 2461252.059027778,
+   "sun_azimuth_deg": 319.2625488266655,
+   "sun_elevation_deg": 26.329137863517506,
+   "moon_azimuth_deg": 148.60125656419254,
+   "moon_elevation_deg": -34.28421308605446,
+   "moon_illuminated_fraction": 0.9911702728271484
+  },
+  {
+   "place": "Cape Town",
+   "lat_deg": -33.9249,
+   "lon_deg": 18.4241,
+   "utc": "2026-09-17T22:40:00",
+   "jd_ut": 2461301.4444444445,
+   "sun_azimuth_deg": 180.30680344609496,
+   "sun_elevation_deg": -58.03983300050683,
+   "moon_azimuth_deg": 240.55092973706167,
+   "moon_elevation_deg": 5.028837766995901,
+   "moon_illuminated_fraction": 0.4143388366699219
+  },
+  {
+   "place": "Cape Town",
+   "lat_deg": -33.9249,
+   "lon_deg": 18.4241,
+   "utc": "2026-11-04T08:05:00",
+   "jd_ut": 2461348.8368055555,
+   "sun_azimuth_deg": 69.44351683876012,
+   "sun_elevation_deg": 52.53010722725972,
+   "moon_azimuth_deg": 331.31663059844414,
+   "moon_elevation_deg": 46.09659836876838,
+   "moon_illuminated_fraction": 0.2412783432006836
+  },
+  {
+   "place": "Cape Town",
+   "lat_deg": -33.9249,
+   "lon_deg": 18.4241,
+   "utc": "2027-02-12T16:50:00",
+   "jd_ut": 2461449.201388889,
+   "sun_azimuth_deg": 260.04778668513313,
+   "sun_elevation_deg": 9.681173308825896,
+   "moon_azimuth_deg": 332.027352762719,
+   "moon_elevation_deg": 32.98552433236282,
+   "moon_illuminated_fraction": 0.32766735076904296
+  },
+  {
+   "place": "Cape Town",
+   "lat_deg": -33.9249,
+   "lon_deg": 18.4241,
+   "utc": "2027-04-25T01:15:00",
+   "jd_ut": 2461520.5520833335,
+   "sun_azimuth_deg": 112.20216077900825,
+   "sun_elevation_deg": -50.005402932645374,
+   "moon_azimuth_deg": 61.212408058653565,
+   "moon_elevation_deg": 77.3729839745514,
+   "moon_illuminated_fraction": 0.8312875366210938
+  },
+  {
+   "place": "Mumbai",
+   "lat_deg": 19.076,
+   "lon_deg": 72.8777,
+   "utc": "2026-05-09T04:10:00",
+   "jd_ut": 2461169.673611111,
+   "sun_azimuth_deg": 85.1140813232229,
+   "sun_elevation_deg": 48.52798861894202,
+   "moon_azimuth_deg": 233.66279324213053,
+   "moon_elevation_deg": 27.603077426751604,
+   "moon_illuminated_fraction": 0.57151123046875
+  },
+  {
+   "place": "Mumbai",
+   "lat_deg": 19.076,
+   "lon_deg": 72.8777,
+   "utc": "2026-07-30T13:25:00",
+   "jd_ut": 2461252.059027778,
+   "sun_azimuth_deg": 288.22895595530895,
+   "sun_elevation_deg": 3.664845147762946,
+   "moon_azimuth_deg": 103.03636110155297,
+   "moon_elevation_deg": -14.085251111119792,
+   "moon_illuminated_fraction": 0.9911702728271484
+  },
+  {
+   "place": "Mumbai",
+   "lat_deg": 19.076,
+   "lon_deg": 72.8777,
+   "utc": "2026-09-17T22:40:00",
+   "jd_ut": 2461301.4444444445,
+   "sun_azimuth_deg": 74.6327325701098,
+   "sun_elevation_deg": -32.69195938674109,
+   "moon_azimuth_deg": 243.90531760072497,
+   "moon_elevation_deg": -67.32427306384524,
+   "moon_illuminated_fraction": 0.4143388366699219
+  },
+  {
+   "place": "Mumbai",
+   "lat_deg": 19.076,
+   "lon_deg": 72.8777,
+   "utc": "2026-11-04T08:05:00",
+   "jd_ut": 2461348.8368055555,
+   "sun_azimuth_deg": 208.73090888466982,
+   "sun_elevation_deg": 51.121667578889735,
+   "moon_azimuth_deg": 269.75796609981677,
+   "moon_elevation_deg": 16.15910913277358,
+   "moon_illuminated_fraction": 0.2412783432006836
+  },
+  {
+   "place": "Mumbai",
+   "lat_deg": 19.076,
+   "lon_deg": 72.8777,
+   "utc": "2027-02-12T16:50:00",
+   "jd_ut": 2461449.201388889,
+   "sun_azimuth_deg": 272.6126026822886,
+   "sun_elevation_deg": -53.03978960350441,
+   "moon_azimuth_deg": 283.2666322779979,
+   "moon_elevation_deg": 15.12939152104975,
+   "moon_illuminated_fraction": 0.32766735076904296
+  },
+  {
+   "place": "Mumbai",
+   "lat_deg": 19.076,
+   "lon_deg": 72.8777,
+   "utc": "2027-04-25T01:15:00",
+   "jd_ut": 2461520.5520833335,
+   "sun_azimuth_deg": 78.28228022856604,
+   "sun_elevation_deg": 6.181909022016984,
+   "moon_azimuth_deg": 222.6042115418813,
+   "moon_elevation_deg": 27.35480688061081,
+   "moon_illuminated_fraction": 0.8312875366210938
+  },
+  {
+   "place": "Anchorage",
+   "lat_deg": 61.2181,
+   "lon_deg": -149.9003,
+   "utc": "2026-05-09T04:10:00",
+   "jd_ut": 2461169.673611111,
+   "sun_azimuth_deg": 281.5390042293349,
+   "sun_elevation_deg": 13.493310205379698,
+   "moon_azimuth_deg": 8.538432288037633,
+   "moon_elevation_deg": -48.86235711466541,
+   "moon_illuminated_fraction": 0.57151123046875
+  },
+  {
+   "place": "Anchorage",
+   "lat_deg": 61.2181,
+   "lon_deg": -149.9003,
+   "utc": "2026-07-30T13:25:00",
+   "jd_ut": 2461252.059027778,
+   "sun_azimuth_deg": 46.39285782401769,
+   "sun_elevation_deg": -1.054124972557753,
+   "moon_azimuth_deg": 217.04137763274275,
+   "moon_elevation_deg": 5.615127544971455,
+   "moon_illuminated_fraction": 0.9911702728271484
+  },
+  {
+   "place": "Anchorage",
+   "lat_deg": 61.2181,
+   "lon_deg": -149.9003,
+   "utc": "2026-09-17T22:40:00",
+   "jd_ut": 2461301.4444444445,
+   "sun_azimuth_deg": 193.3307447592587,
+   "sun_elevation_deg": 30.100295332598524,
+   "moon_azimuth_deg": 123.5487783867461,
+   "moon_elevation_deg": -14.379684344539763,
+   "moon_illuminated_fraction": 0.4143388366699219
+  },
+  {
+   "place": "Anchorage",
+   "lat_deg": 61.2181,
+   "lon_deg": -149.9003,
+   "utc": "2026-11-04T08:05:00",
+   "jd_ut": 2461348.8368055555,
+   "sun_azimuth_deg": 327.99628439760414,
+   "sun_elevation_deg": -40.93164005425601,
+   "moon_azimuth_deg": 32.863888908528644,
+   "moon_elevation_deg": -20.188676563818273,
+   "moon_illuminated_fraction": 0.2412783432006836
+  },
+  {
+   "place": "Anchorage",
+   "lat_deg": 61.2181,
+   "lon_deg": -149.9003,
+   "utc": "2027-02-12T16:50:00",
+   "jd_ut": 2461449.201388889,
+   "sun_azimuth_deg": 104.44712301424076,
+   "sun_elevation_deg": -7.619669391833368,
+   "moon_azimuth_deg": 34.15837368078614,
+   "moon_elevation_deg": -7.310704930954196,
+   "moon_illuminated_fraction": 0.32766735076904296
+  },
+  {
+   "place": "Anchorage",
+   "lat_deg": 61.2181,
+   "lon_deg": -149.9003,
+   "utc": "2027-04-25T01:15:00",
+   "jd_ut": 2461520.5520833335,
+   "sun_azimuth_deg": 238.79281172394371,
+   "sun_elevation_deg": 30.247376626185577,
+   "moon_azimuth_deg": 359.0750111589962,
+   "moon_elevation_deg": -56.60202353870579,
+   "moon_illuminated_fraction": 0.8312875366210938
+  }
+ ],
+ "events": [
+  {
+   "place": "Cape Town",
+   "lat_deg": -33.9249,
+   "lon_deg": 18.4241,
+   "date": "2026-05-09",
+   "utc_offset_hours": 2,
+   "usno": {
+    "civil_dawn": "07:01",
+    "sunrise": "07:27",
+    "solar_noon": "12:43",
+    "sunset": "17:58",
+    "civil_dusk": "18:24"
+   }
+  },
+  {
+   "place": "Cape Town",
+   "lat_deg": -33.9249,
+   "lon_deg": 18.4241,
+   "date": "2026-08-30",
+   "utc_offset_hours": 2,
+   "usno": {
+    "civil_dawn": "06:42",
+    "sunrise": "07:07",
+    "solar_noon": "12:47",
+    "sunset": "18:27",
+    "civil_dusk": "18:52"
+   }
+  },
+  {
+   "place": "Cape Town",
+   "lat_deg": -33.9249,
+   "lon_deg": 18.4241,
+   "date": "2027-01-14",
+   "utc_offset_hours": 2,
+   "usno": {
+    "civil_dawn": "05:21",
+    "sunrise": "05:50",
+    "solar_noon": "12:55",
+    "sunset": "20:00",
+    "civil_dusk": "20:29"
+   }
+  },
+  {
+   "place": "Mumbai",
+   "lat_deg": 19.076,
+   "lon_deg": 72.8777,
+   "date": "2026-05-09",
+   "utc_offset_hours": 5,
+   "usno": {
+    "civil_dawn": "05:13",
+    "sunrise": "05:36",
+    "solar_noon": "12:05",
+    "sunset": "18:34",
+    "civil_dusk": "18:57"
+   }
+  },
+  {
+   "place": "Mumbai",
+   "lat_deg": 19.076,
+   "lon_deg": 72.8777,
+   "date": "2026-08-30",
+   "utc_offset_hours": 5,
+   "usno": {
+    "civil_dawn": "05:31",
+    "sunrise": "05:53",
+    "solar_noon": "12:09",
+    "sunset": "18:25",
+    "civil_dusk": "18:47"
+   }
+  },
+  {
+   "place": "Mumbai",
+   "lat_deg": 19.076,
+   "lon_deg": 72.8777,
+   "date": "2027-01-14",
+   "utc_offset_hours": 5,
+   "usno": {
+    "civil_dawn": "06:21",
+    "sunrise": "06:45",
+    "solar_noon": "12:17",
+    "sunset": "17:50",
+    "civil_dusk": "18:14"
+   }
+  },
+  {
+   "place": "Anchorage",
+   "lat_deg": 61.2181,
+   "lon_deg": -149.9003,
+   "date": "2026-05-09",
+   "utc_offset_hours": -9,
+   "usno": {
+    "civil_dawn": "03:24",
+    "sunrise": "04:27",
+    "solar_noon": "12:56",
+    "sunset": "21:26",
+    "civil_dusk": "22:31"
+   }
+  },
+  {
+   "place": "Anchorage",
+   "lat_deg": 61.2181,
+   "lon_deg": -149.9003,
+   "date": "2026-08-30",
+   "utc_offset_hours": -9,
+   "usno": {
+    "civil_dawn": "04:59",
+    "sunrise": "05:47",
+    "solar_noon": "13:00",
+    "sunset": "20:11",
+    "civil_dusk": "20:59"
+   }
+  },
+  {
+   "place": "Anchorage",
+   "lat_deg": 61.2181,
+   "lon_deg": -149.9003,
+   "date": "2027-01-14",
+   "utc_offset_hours": -9,
+   "usno": {
+    "civil_dawn": "09:02",
+    "sunrise": "09:59",
+    "solar_noon": "13:09",
+    "sunset": "16:19",
+    "civil_dusk": "17:16"
+   }
+  }
+ ]
+}

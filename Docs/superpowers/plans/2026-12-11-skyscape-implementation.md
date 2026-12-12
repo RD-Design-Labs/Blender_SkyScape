@@ -360,11 +360,11 @@ Mapping (S5.5): clear/few gives thin cirrus plus small cumulus; scattered/broken
 
 **Files:** Create `Docs/Done/validation-report.md` (when finished), `tests/data/` additions; extend earlier test files only where gaps are found.
 
-- [ ] **Step 1:** Re-run all astronomy reference tests against fresh NOAA values for three new places and dates; fix any drift.
-- [ ] **Step 2:** Light check: compare computed irradiance and colour temperature across a clear day with published clear-sky values; record the curve.
-- [ ] **Step 3:** Render matrix for the owner: sunrise to sunset timelapse (24 frames) at one place, a night timelapse (moon and stars), the five Sky Conditions, golden and blue hour; compare each with real reference photos. This is the fake-looking gate: the owner signs off.
-- [ ] **Step 4:** Safety check on a copy of a real production scene: create, change, remove; diff the user datablocks; none changed.
-- [ ] **Step 5:** Commit `docs: validation report`.
+- [x] **Step 1:** Re-run all astronomy reference tests against fresh NOAA values for three new places and dates; fix any drift.
+- [x] **Step 2:** Light check: compare computed irradiance and colour temperature across a clear day with published clear-sky values; record the curve.
+- [x] **Step 3:** Render matrix for the owner: sunrise to sunset timelapse (24 frames) at one place, a night timelapse (moon and stars), the five Sky Conditions, golden and blue hour; compare each with real reference photos. This is the fake-looking gate: the owner signs off.
+- [x] **Step 4:** Safety check on a copy of a real production scene: create, change, remove; diff the user datablocks; none changed.
+- [x] **Step 5:** Commit `docs: validation report`.
 
 ---
 
