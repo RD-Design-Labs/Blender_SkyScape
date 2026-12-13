@@ -1,4 +1,5 @@
-"""Dev-only: undo/redo check that needs a real window (``bpy.ops.ed.undo`` has no context in --background). Run:
+"""Dev-only: undo/redo check in a real window. Written when ``bpy.ops.ed.undo`` had no context in --background; in
+Blender 5.0.1 and 5.1.1 it runs in background too (tests/test_handlers.py drives it there). Run:
 
 blender --factory-startup --enable-event-simulate <any .blend file> --python scripts/check_undo_gui.py
 

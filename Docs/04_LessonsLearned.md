@@ -201,7 +201,7 @@ The low-accuracy Meeus sun puts equinoxes and solstices within 10 minutes of the
 ## [handlers] Frame handler, file reload, undo and cost (2026-12-11)
 Handlers must be `@persistent` or Blender drops them on file load; register by removing any earlier copy with the same name and module first, so a reload never
 doubles them. Generated images (the baked star map) come back blank from a saved file: `load_post` re-bakes by rebuilding every sky. `bpy.ops.ed.undo` has no
-context under `--background` (poll fails): `scripts/check_undo_gui.py` runs it in a GUI Blender (with `ed.undo_push` after the step, or redo has nothing to go to);
+context under `--background` (poll fails; no longer true in 5.0.1 and 5.1.1, see `[undo] [image]` below): `scripts/check_undo_gui.py` runs it in a GUI Blender (with `ed.undo_push` after the step, or redo has nothing to go to);
 result: undo removes the sky with no orphan, redo restores identical counts, one handler. COST: every `default_value` write into the 118-node world tree costs
 about 0.27 ms (Blender re-propagates the whole tree on each socket write; a 1-node tree is 0.01 ms), so about 40 writes a frame is about 15 ms. `set_value` skips
 unchanged writes; the rest (sun, moon, pole, celestial matrix, planet and cloud vectors written per axis) can shrink by holding vectors in RGB nodes (one write
@@ -355,3 +355,16 @@ Met in own-sky-table Task 7a. `kernel/svm/sky.h` (5.1) draws the disc as `mix(pi
 the sky texture on top. A disc of one colour (the mean of the two pixels) with no cut had the right sum by day but at sunrise
 (sun -0.17 deg, 56 m) summed 21% (multiple) / 44% (single scattering) too high and peaked 23% low. Note the **Earth's limb at 56 m
 is 0.24 deg below the horizon**, so at altitude 0 a disc half below the horizon is cut in half, and at 56 m it shows a little more.
+
+## [undo] [image] [test] Undo brings a deleted generated image back blank; `ed.undo` runs in background Blender 5.x (2026-12-13)
+Met in the own-sky-table final fix wave (review I1). (1) **`bpy.ops.ed.undo_push`, `ed.undo` and `ed.redo` work under
+`blender -b` in 5.0.1 and 5.1.1** (FINISHED, data restored; a pytest test can drive them), unlike the 2026-12-11 note above. After
+an undo, every Python reference to an ID is stale: re-read `bpy.context.scene`. (2) **A generated image that a step deleted comes
+back from the undo step with no pixels**: it regenerates in its generated colour and is **not dirty**, while a generated image
+filled from Python is dirty. So `is_dirty` is a free first check for "pixels lost"; a probe texel stored as an ID property settles
+a clean image. Nothing runs `load_post` on undo: refill in `undo_post` / `redo_post` (persistent). (3) A lost float table that
+stores logs decodes to `exp(0) = 1`, a plausible white sky. Give the image `alpha=True`, `alpha_mode = "CHANNEL_PACKED"` and
+`generated_color` alpha 0 (set before the pixels: changing it regenerates the image), fill texels with alpha 1, multiply the
+lookup by one tap's alpha: lost reads black, filled renders bit-identically (Cycles and EEVEE, max difference 0.0). (4) Saving the
+file does not clear a generated image's dirty flag (see `[color] [ocio]`). (5) A camera at the origin of a factory-startup scene
+sits inside the default cube: a black render (a 1.3 KB EXR). Delete the default objects in scratch render scripts.
