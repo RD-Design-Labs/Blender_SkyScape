@@ -15,7 +15,7 @@ from skyscape.sky.cloudmodel import build_sky_state
 bpy = pytest.importorskip("bpy")
 
 from mathutils import Vector  # isort: skip
-from skyscape.sky import night_nodes  # isort: skip
+from skyscape.sky import night_nodes, world_nodes  # isort: skip
 from skyscape.sky.runtime import write_runtime  # isort: skip
 from skyscape.sky.skymodel import SUN_SIZE_RAD  # isort: skip
 from skyscape.sky.world_nodes import atmosphere_params, build_world, forget_tables, world_runtime  # isort: skip
@@ -710,3 +710,27 @@ def test_sun_disc_matches_the_live_node(quality, sun_el_deg):
     peaks = got.max(axis=(0, 1))[lit] / want.max(axis=(0, 1))[lit]
     print(f"DISC {quality} sun {sun_el_deg}: sum ratio {np.round(sums, 4).tolist()} peak ratio {np.round(peaks, 4).tolist()}")
     assert np.all(np.abs(sums - 1.0) <= 0.03) and np.all(np.abs(peaks - 1.0) <= 0.03), (sums.tolist(), peaks.tolist())
+
+
+@pytest.mark.parametrize("space", ["Linear Rec.709", "Linear Rec.2020", "ACEScg"])
+def test_opencolorio_supplies_the_working_space_matrix(space):
+    """Final review M1: the OCIO route itself (not the hard-coded fallback) gives each working space's D65 XYZ to RGB
+    matrix. The known matrices were read from Blender 5.1's config.ocio, an independent source of the same numbers."""
+    got = world_nodes._ocio_xyz_to_rgb(space)
+    assert got is not None, "OpenColorIO gave no matrix: the sky would rely on the fallback"
+    assert np.allclose(np.array(got), np.array(world_nodes._KNOWN_XYZ_TO_RGB[space]), atol=2e-4), np.round(got, 6).tolist()
+
+
+@pytest.mark.parametrize("known", [True, False], ids=["known_space", "unknown_space"])
+def test_colour_matrix_fallback_is_logged(monkeypatch, capsys, known):
+    """Final review M1: a fallback (no OCIO matrix) prints a ``SkyScape:`` line, once per working space."""
+    space = str(bpy.data.colorspace.working_space)
+    monkeypatch.setattr(world_nodes, "_ocio_xyz_to_rgb", lambda _space: None)
+    monkeypatch.setattr(world_nodes, "_xyz_to_rgb_cache", {})
+    if not known:
+        monkeypatch.setattr(world_nodes, "_KNOWN_XYZ_TO_RGB", {})
+    world_nodes.working_space_xyz_to_rgb()
+    world_nodes.working_space_xyz_to_rgb()
+    out = capsys.readouterr().out
+    assert out.count("SkyScape:") == 1 and space in out, out
+    assert ("unknown working space" in out) is not known

@@ -160,7 +160,15 @@ def working_space_xyz_to_rgb() -> Matrix3:
     space = str(bpy.data.colorspace.working_space)
     matrix = _xyz_to_rgb_cache.get(space)
     if matrix is None:
-        matrix = _ocio_xyz_to_rgb(space) or _KNOWN_XYZ_TO_RGB.get(space, XYZ_TO_REC709_ROWS)
+        matrix = _ocio_xyz_to_rgb(space)
+        if matrix is None:  # printed once per space (the result is cached)
+            matrix = _KNOWN_XYZ_TO_RGB.get(space)
+            if matrix is not None:
+                print(f"SkyScape: OpenColorIO gave no matrix for working space {space!r}; using SkyScape's copy of Blender 5.1's.")
+            else:
+                matrix = XYZ_TO_REC709_ROWS
+                print(f"SkyScape: unknown working space {space!r} and no OpenColorIO matrix for it; the sky is computed in "
+                      "Linear Rec.709, so its colours will be off.")
         _xyz_to_rgb_cache[space] = matrix
     return matrix
 
