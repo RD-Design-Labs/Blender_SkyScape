@@ -17,7 +17,8 @@ bpy = pytest.importorskip("bpy")
 from mathutils import Vector  # isort: skip
 from skyscape.sky import night_nodes  # isort: skip
 from skyscape.sky.runtime import write_runtime  # isort: skip
-from skyscape.sky.world_nodes import atmosphere_params, build_world, world_runtime  # isort: skip
+from skyscape.sky.skymodel import SUN_SIZE_RAD  # isort: skip
+from skyscape.sky.world_nodes import atmosphere_params, build_world, forget_tables, world_runtime  # isort: skip
 
 pytestmark = pytest.mark.blender
 
@@ -25,6 +26,7 @@ STATE = build_sky_state(0.2, 7)
 GC_RA_DEG, GC_DEC_DEG = 266.417, -28.936  # galactic centre, J2000 (Reid and Brunthaler 2004)
 IDENTITY = ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0))
 REFERENCE = os.path.join(os.path.dirname(__file__), "data", "nishita_reference.json")
+NO_DISC = {"sun_disc_bottom_rgb": (0.0, 0.0, 0.0), "sun_disc_top_rgb": (0.0, 0.0, 0.0)}
 
 
 def _dir(az_deg: float, el_deg: float):
@@ -116,8 +118,8 @@ def test_world_runtime_is_pure_values():
     assert values["celestial_pole"] == values["celestial_z"] == (0.0, 0.0, 1.0)
     assert values["planet_venus_strength"] > 0.0
     assert values["planet_mars_strength"] == 0.0 and values["planet_mars_direction"] == (0.0, 0.0, -1.0)
-    assert values["sun_disc_rgb"] == (0.0, 0.0, 0.0)  # a sun 5 degrees down draws no disc
-    assert all(c > 0.0 for c in _time(sun_el=30.0)["sun_disc_rgb"])
+    assert values["sun_disc_bottom_rgb"] == values["sun_disc_top_rgb"] == (0.0, 0.0, 0.0)  # a sun 5 degrees down draws no disc
+    assert all(c > 0.0 for field in ("sun_disc_bottom_rgb", "sun_disc_top_rgb") for c in _time(sun_el=30.0)[field])
 
 
 def test_sun_sits_in_the_requested_direction(world):
@@ -193,7 +195,7 @@ def test_eevee_zenith_has_no_dark_spot(world):
     so a Linear table read fell to a coarse mip mixing other tiles: a dark spot straight up. The group reads texels with
     Closest and does the bilinear itself. Checked pixel by pixel against Cycles (which never mipmaps), sky only."""
     build_world(world, STATE, "draft")
-    values = {**_values(_dir(0.0, 20.0)), "night_factor": 0.0, "sun_disc_rgb": (0.0, 0.0, 0.0)}
+    values = {**_values(_dir(0.0, 20.0)), "night_factor": 0.0, **NO_DISC}
     scene = bpy.data.scenes.new("zenith test")
     scene.world = world
     write_runtime(scene, values)
@@ -490,7 +492,7 @@ def test_sun_disc_is_seen_by_the_camera_but_does_not_light_the_scene(world):
     build_world(world, STATE, "draft")
     sun = _dir(0.0, 45.0)
     values = _values(sun, _dir(0, -60))
-    no_disc = {**values, "sun_disc_rgb": (0.0, 0.0, 0.0)}
+    no_disc = {**values, **NO_DISC}
     on_sun, _ = _render_scene(world, sun, "CYCLES", values, lens=3000.0)  # a 0.7 degree field around the disc
     sky_only, _ = _render_scene(world, sun, "CYCLES", no_disc, lens=3000.0)
     assert _luminance(on_sun) > 10.0 * _luminance(sky_only)
@@ -552,3 +554,159 @@ def test_star_maps_of_different_qualities_coexist():
         assert tuple(standard.size) == (4096, 2048)
     finally:
         forget_star_image()
+
+
+# ---------------------------------------------------------------- against Blender's own Sky Texture node, in this file
+
+def _render_view(world, look, angle_deg, size, values=None, samples=16):
+    """Cycles render of ``world`` looking along ``look`` (unit, world axes) with a ``angle_deg`` field: (size, size, 3)
+    linear radiance in the file's working space, row 0 at the bottom. ``values`` are runtime values (None: none)."""
+    scene = bpy.data.scenes.new("node compare")
+    scene.world = world
+    if values is not None:
+        write_runtime(scene, values)
+    scene.render.engine = "CYCLES"
+    scene.cycles.samples = samples
+    scene.cycles.device = "CPU"
+    scene.cycles.use_denoising = False
+    scene.cycles.use_adaptive_sampling = False
+    scene.cycles.filter_width = 0.01
+    cam_data = bpy.data.cameras.new("node compare cam")
+    cam_data.angle = math.radians(angle_deg)
+    cam = bpy.data.objects.new("node compare cam", cam_data)
+    scene.collection.objects.link(cam)
+    cam.rotation_mode = "QUATERNION"
+    cam.rotation_quaternion = Vector(look).to_track_quat("-Z", "Y")
+    scene.camera = cam
+    try:
+        px, _ = _render_mean(scene, size=size)
+    finally:
+        bpy.data.scenes.remove(scene)
+        bpy.data.objects.remove(cam)
+        bpy.data.cameras.remove(cam_data)
+    return px.reshape(size, size, 4)[:, :, :3].astype(np.float64)
+
+
+def _node_world(quality, sun_el_deg, altitude_m=0.0, disc=False):
+    """A world holding only Blender's Nishita node (the type ``quality`` uses), sun toward +Y, aerosol density 1."""
+    w = bpy.data.worlds.new("live nishita")
+    w.use_nodes = True
+    sky = w.node_tree.nodes.new("ShaderNodeTexSky")
+    sky.sky_type = "SINGLE_SCATTERING" if quality == "draft" else "MULTIPLE_SCATTERING"
+    sky.sun_disc = disc
+    sky.sun_size = float(SUN_SIZE_RAD)
+    sky.sun_elevation = math.radians(sun_el_deg)
+    sky.sun_rotation = 0.0
+    sky.altitude, sky.air_density, sky.aerosol_density, sky.ozone_density = altitude_m, 1.0, 1.0, 1.0
+    w.node_tree.links.new(sky.outputs[0], w.node_tree.nodes["Background"].inputs["Color"])
+    return w
+
+
+CLEAR = replace(STATE, visibility_km=23.0)  # aerosol density 1, like _node_world
+NODE_DIRECTIONS = ((5.0, 0.0), (20.0, 60.0), (45.0, 150.0), (10.0, 180.0))  # (view elevation, azimuth from the sun), deg
+
+
+def _sky_only(sun_el_deg, quality):
+    """Runtime values with the sun at ``sun_el_deg`` toward +Y and only the sky: no night layer, disc, moon or planets."""
+    return {**_values(_dir(0.0, sun_el_deg), _dir(0.0, -90.0), state=CLEAR, quality=quality), "night_factor": 0.0, **NO_DISC}
+
+
+def _compare_with_node(quality, sun_el_deg, directions=NODE_DIRECTIONS, altitude_m=0.0):
+    """(table world, live node) centre-pixel radiance at each direction, shape (n, 3) each."""
+    ours = bpy.data.worlds.new("table world")
+    node = _node_world(quality, sun_el_deg, altitude_m)
+    try:
+        build_world(ours, CLEAR, quality, altitude_m=altitude_m)
+        values = _sky_only(sun_el_deg, quality)
+        got, want = [], []
+        for el, az in directions:
+            got.append(_render_view(ours, _dir(az, el), 0.3, 5, values, samples=4)[2, 2])
+            want.append(_render_view(node, _dir(az, el), 0.3, 5, samples=4)[2, 2])
+    finally:
+        bpy.data.worlds.remove(ours)
+        bpy.data.worlds.remove(node)
+    return np.array(got), np.array(want)
+
+
+@pytest.fixture
+def working_space(request):
+    """The file's working colour space for one test (Blender 5: per file, set by an operator), restored afterwards.
+
+    Blender refuses the change while any image has unsaved pixels ("Can't change working space with modified images"),
+    and the generated table and star images are such images: they are dropped (and forgotten) first."""
+
+    def switch(space):
+        for image in [i for i in bpy.data.images if i.is_dirty]:
+            bpy.data.images.remove(image)
+        forget_tables()
+        night_nodes.forget_star_image()
+        if bpy.data.colorspace.working_space != space:
+            result = bpy.ops.wm.set_working_color_space(working_space=space, convert_colors=False)
+            assert bpy.data.colorspace.working_space == space, result
+
+    switch(request.param)
+    yield request.param
+    switch("Linear Rec.709")
+
+
+# Day, golden hour, blue hour. Per channel and direction: relative error at most 5%, mean at most 2.5%. A table left in
+# Rec.709 in an ACEScg file misses by 10-50% in red (Task 7: blue hour red 0.47x, golden 1.26x).
+@pytest.mark.parametrize("sun_el_deg", [30.0, 3.0, -6.0])
+@pytest.mark.parametrize("working_space", ["Linear Rec.709", "ACEScg"], indirect=True)
+def test_table_world_matches_the_live_node_in_the_files_working_space(working_space, sun_el_deg):
+    got, want = _compare_with_node("standard", sun_el_deg)
+    rel = np.abs(got - want) / want
+    print(f"WORKING-SPACE {working_space} sun {sun_el_deg}: ratio {np.round(got / want, 4).tolist()}")
+    assert float(rel.mean()) <= 0.025 and float(rel.max()) <= 0.05, np.round(got / want, 4).tolist()
+
+
+# Night below the table's lowest tile (-12 degrees), Rec.709 file: per channel and direction |ours - node| at most
+# 6% of the node plus an absolute floor of 2e-5 node units (a millionth-scale radiance, far under the night layer).
+NIGHT_REL, NIGHT_FLOOR = 0.06, 2e-5
+
+
+@pytest.mark.parametrize("sun_el_deg", [-14.0, -16.0, -19.0])
+def test_night_sky_follows_the_live_node_below_the_table(sun_el_deg):
+    got, want = _compare_with_node("standard", sun_el_deg)
+    print(f"NIGHT sun {sun_el_deg}: ours {np.round(got, 7).tolist()} node {np.round(want, 7).tolist()}")
+    assert np.all(np.abs(got - want) <= NIGHT_REL * want + NIGHT_FLOOR), np.round(got / want, 3).tolist()
+
+
+DISC_SITE_M = 56.0  # the add-on's default elevation: the Earth's limb is 0.24 degrees below the horizon there
+
+
+def _disc_light(world, sun_el_deg, values=None, no_disc=None):
+    """Radiance the sun disc adds in a 0.8 degree view centred on it: the render minus the same view without the disc."""
+    look = _dir(0.0, sun_el_deg)
+    with_disc = _render_view(world, look, 0.8, 48, values)
+    if no_disc is None:  # the live node: switch its disc off
+        sky = next(n for n in world.node_tree.nodes if n.bl_idname == "ShaderNodeTexSky")
+        sky.sun_disc = False
+        without = _render_view(world, look, 0.8, 48)
+        sky.sun_disc = True
+    else:
+        without = _render_view(world, look, 0.8, 48, no_disc)
+    return with_disc - without
+
+
+# Peak and summed disc radiance per channel within 3% of the node (measured within 0.3%). The disc drawn with one
+# colour and no cut at the Earth's limb was 21% (multiple) / 40% (single scattering) too bright in sum at -0.17 degrees.
+@pytest.mark.parametrize("sun_el_deg", [-0.17, 0.5, 4.0])
+@pytest.mark.parametrize("quality", ["standard", "draft"])
+def test_sun_disc_matches_the_live_node(quality, sun_el_deg):
+    ours = bpy.data.worlds.new("table world")
+    node = _node_world(quality, sun_el_deg, DISC_SITE_M, disc=True)
+    try:
+        build_world(ours, CLEAR, quality, altitude_m=DISC_SITE_M)
+        params = atmosphere_params(CLEAR, quality, DISC_SITE_M)
+        values = {**world_runtime(_dir(0.0, sun_el_deg), _dir(0.0, -90.0), IDENTITY, {}, params), "night_factor": 0.0}
+        got = _disc_light(ours, sun_el_deg, values, {**values, **NO_DISC})
+        want = _disc_light(node, sun_el_deg)
+    finally:
+        bpy.data.worlds.remove(ours)
+        bpy.data.worlds.remove(node)
+    lit = want.sum(axis=(0, 1)) > 1.0  # channels the disc lights at all (a reddened low sun has no blue)
+    sums = got.sum(axis=(0, 1))[lit] / want.sum(axis=(0, 1))[lit]
+    peaks = got.max(axis=(0, 1))[lit] / want.max(axis=(0, 1))[lit]
+    print(f"DISC {quality} sun {sun_el_deg}: sum ratio {np.round(sums, 4).tolist()} peak ratio {np.round(peaks, 4).tolist()}")
+    assert np.all(np.abs(sums - 1.0) <= 0.03) and np.all(np.abs(peaks - 1.0) <= 0.03), (sums.tolist(), peaks.tolist())

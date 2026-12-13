@@ -3,7 +3,8 @@
 Node tree (every node tagged ``skyscape_owned``, named ``SkyScape <Name>``)::
 
     Texture Coordinate -> Sky Colour (group Sky Table Lookup <key>: Direction, Sun Direction -> Colour, no disc)
-        -> Sky With Disc (camera rays add the sun disc, colour RT sun_disc_rgb) -> Night Mix (ADD, factor RT night_factor)
+        -> Sky With Disc (camera rays add the sun disc, RT sun_disc_bottom_rgb to RT sun_disc_top_rgb)
+        -> Night Mix (ADD, factor RT night_factor)
         -> Moon Add -> Background -> Output
     Texture Coordinate -> Celestial X/Y/Z (dot with RT celestial_x/y/z) -> Stars, Milky Way, planets -> Night Colour -/
     Texture Coordinate -> Moon (disc shaded by RT sun_direction and RT moon_direction) -/
@@ -17,7 +18,14 @@ The sky table (``skytable``) is an owned float image per atmosphere (``SkyScape 
 owned node group per table (``SkyScape Sky Table Lookup <table_key>``) that reproduces ``skytable.lookup`` node for
 node: a shader node group cannot take an image as an input, so worlds with different atmospheres (two scenes at
 different visibility) need a group each; worlds with the same atmosphere share one. The sun disc is seen by camera
-rays only, with Blender's limb darkening; the Sun light object lights the scene.
+rays only, drawn like Cycles' Nishita node (bottom-to-top colour ramp, limb darkening, cut at the Earth's limb); the Sun
+light object lights the scene.
+
+Colour: the node outputs radiance in the file's working colour space (``bpy.data.colorspace.working_space``, per file
+in Blender 5), so the table and the disc colours are computed in it: ``working_space_xyz_to_rgb`` reads the D65 XYZ to
+working-space matrix from Blender's bundled OpenColorIO, and ``atmosphere_params`` puts it in the atmosphere (and so in
+the table key). A file whose working space changes gets the right table on the next build (Create Sky, any setting that
+rebuilds the sky, or reopening the file); the disc colour follows on the next time update.
 """
 
 import math
@@ -32,11 +40,27 @@ from .night_math import night_factor, star_peak, sun_elevation_deg
 from .night_nodes import PLANET_COLORS, PLANET_MAX_RADIANCE, build_night
 from .nodebuilder import NodeBuilder
 from .runtime import runtime_socket
-from .skymodel import SUN_SIZE_RAD, AtmosphereParams, sun_disc_radiance
-from .skytable import SUN_EL_MAX_DEG, SUN_EL_MIN_DEG, TILE_H, TILE_W, TILES_X, TILES_Y, build_table, table_key
+from .skymodel import (
+    SUN_SIZE_RAD,
+    XYZ_TO_REC709_ROWS,
+    AtmosphereParams,
+    Matrix3,
+    earth_intersection_angle,
+    sun_disc_edges,
+)
+from .skytable import (
+    SUN_EL_MAX_DEG,
+    SUN_EL_MIN_DEG,
+    TILE_H,
+    TILE_W,
+    TILES_X,
+    TILES_Y,
+    below_fade_per_deg,
+    build_table,
+    table_key,
+)
 
 Vec3 = tuple[float, float, float]
-Matrix3 = tuple[Vec3, Vec3, Vec3]
 
 REFERENCE_VISIBILITY_KM = 23.0  # Nishita aerosol density 1.0 is a typical clear day
 AEROSOL_RANGE = (0.2, 12.0)
@@ -78,15 +102,59 @@ def _table_pixels_present(image: "bpy.types.Image") -> bool:
     return abs(float(image.pixels[_PROBE_INDEX]) - float(stored)) <= 1e-6 * max(1.0, abs(float(stored)))
 
 
+# D65 XYZ to each working space Blender 5.1 offers (rows), read from its config.ocio: the fallback when OpenColorIO cannot
+# be imported. The Rec.709 one is skymodel's.
+_KNOWN_XYZ_TO_RGB: dict[str, Matrix3] = {
+    "Linear Rec.709": XYZ_TO_REC709_ROWS,
+    "Linear Rec.2020": (
+        (1.7166512, -0.3556708, -0.2533663),
+        (-0.6666844, 1.6164812, 0.0157685),
+        (0.0176399, -0.0427706, 0.9421031),
+    ),
+    "ACEScg": (
+        (1.6605853, -0.3152955, -0.2415093),
+        (-0.6599261, 1.6083915, 0.0172986),
+        (0.0090026, -0.0035669, 0.9136433),
+    ),
+}
+_xyz_to_rgb_cache: dict[str, Matrix3] = {}
+
+
+def _ocio_xyz_to_rgb(space: str) -> Matrix3 | None:
+    """D65 XYZ to ``space`` from Blender's bundled OpenColorIO (its ``cie_xyz_d65_interchange`` role), or ``None``."""
+    try:
+        import PyOpenColorIO as OCIO  # bundled with Blender
+
+        config = OCIO.GetCurrentConfig()
+        cpu = config.getProcessor(OCIO.ROLE_INTERCHANGE_DISPLAY, space).getDefaultCPUProcessor()
+        columns = [cpu.applyRGB([1.0, 0.0, 0.0]), cpu.applyRGB([0.0, 1.0, 0.0]), cpu.applyRGB([0.0, 0.0, 1.0])]
+    except Exception:  # no OCIO module, no such role or colour space: the caller falls back
+        return None
+    return tuple(tuple(float(columns[j][i]) for j in range(3)) for i in range(3))  # type: ignore[return-value]
+
+
+def working_space_xyz_to_rgb() -> Matrix3:
+    """The D65 XYZ to scene-linear matrix (rows) of the open file's working colour space: the matrix Cycles' Nishita
+    node uses (checked against the node in an ACEScg file, 0.05%). Read from Blender's OpenColorIO, cached per space;
+    falls back to the known Blender 5.1 matrices, then to Rec.709."""
+    space = str(bpy.data.colorspace.working_space)
+    matrix = _xyz_to_rgb_cache.get(space)
+    if matrix is None:
+        matrix = _ocio_xyz_to_rgb(space) or _KNOWN_XYZ_TO_RGB.get(space, XYZ_TO_REC709_ROWS)
+        _xyz_to_rgb_cache[space] = matrix
+    return matrix
+
+
 def atmosphere_params(state: SkyState, quality: Quality, altitude_m: float) -> AtmosphereParams:
     """The atmosphere of a sky: aerosol from the visibility, observer altitude (metres, clamped to 0..60 km), multiple
-    scattering except on Draft."""
+    scattering except on Draft, colours in the open file's working colour space."""
     return AtmosphereParams(
         altitude_m=min(max(float(altitude_m), 0.0), MAX_ALTITUDE_M),
         air_density=1.0,
         aerosol_density=aerosol_density(state.visibility_km),
         ozone_density=1.0,
         multiple_scattering=quality != "draft",
+        xyz_to_rgb=working_space_xyz_to_rgb(),
     )
 
 
@@ -117,9 +185,10 @@ def table_image(params: AtmosphereParams) -> "bpy.types.Image":
     return image
 
 
-def _lookup_group(image: "bpy.types.Image", key: str) -> "bpy.types.ShaderNodeTree":
+def _lookup_group(image: "bpy.types.Image", key: str, fade_per_deg: float) -> "bpy.types.ShaderNodeTree":
     """The node group reproducing ``skytable.lookup`` on ``image``: inputs ``Direction`` and ``Sun Direction`` (unit,
-    world axes), output ``Colour`` (linear radiance, no disc). Rebuilt on every call so an older layout never survives."""
+    world axes), output ``Colour`` (linear radiance, no disc). ``fade_per_deg`` is the table's fade below its lowest
+    tile (``skytable.below_fade_per_deg``). Rebuilt on every call so an older layout never survives."""
     name = LOOKUP_PREFIX + key
     group = bpy.data.node_groups.get(name)
     if group is None or not group.get(OWNED_PROP):
@@ -130,13 +199,14 @@ def _lookup_group(image: "bpy.types.Image", key: str) -> "bpy.types.ShaderNodeTr
         group.interface.new_socket(name="Colour", in_out="OUTPUT", socket_type="NodeSocketColor")
     group[TABLE_KEY_PROP] = key
     group.nodes.clear()
-    _build_lookup(NodeBuilder(group), image)
+    _build_lookup(NodeBuilder(group), image, fade_per_deg)
     return group
 
 
-def _build_lookup(b: NodeBuilder, image: "bpy.types.Image") -> None:
+def _build_lookup(b: NodeBuilder, image: "bpy.types.Image", fade_per_deg: float) -> None:
     """The nodes of ``skytable.lookup``: half-texel clamp in the tile, bilinear from four Closest + Extend texel reads
-    per tile (no mipmaps in EEVEE), log-space blend of the two tiles around the sun elevation, exp."""
+    per tile (no mipmaps in EEVEE), log-space blend of the two tiles around the sun elevation, the fade below the
+    lowest tile, exp."""
     k = TILES_X * TILES_Y
     x_min = -math.sqrt(-SUN_EL_MIN_DEG / 90.0)
     dx = (math.sqrt(SUN_EL_MAX_DEG / 90.0) - x_min) / (k - 1)
@@ -236,9 +306,16 @@ def _build_lookup(b: NodeBuilder, image: "bpy.types.Image") -> None:
     b.link(sample("Tile B", i1.outputs[0]), blend.inputs[5])
     logs = b.add("ShaderNodeSeparateXYZ", "Log Channels", 13)
     b.link(blend.outputs[1], logs.inputs[0])
+    # below the lowest tile: fade_per_deg * min(sun elevation - lowest tile, 0) added to every log channel
+    sun_clamped = b.math("Sun Z Clamp", "MINIMUM", b.math("Sun Z Floor", "MAXIMUM", sz, -1.0, col=9).outputs[0], 1.0, col=9)
+    sun_elev = b.math("Sun Elevation Below", "ARCSINE", sun_clamped.outputs[0], col=10)
+    under = b.math("Sun Under Table", "SUBTRACT", sun_elev.outputs[0], math.radians(SUN_EL_MIN_DEG), col=10)
+    under = b.math("Sun Under Table Clamp", "MINIMUM", under.outputs[0], 0.0, col=11)
+    fade = b.math("Night Fade", "MULTIPLY", under.outputs[0], fade_per_deg * 180.0 / math.pi, col=11)
     rgb = b.add("ShaderNodeCombineColor", "Radiance", 14)
     for axis, channel in zip("XYZ", ("Red", "Green", "Blue"), strict=True):
-        e = b.math(f"Exp {channel}", "EXPONENT", logs.outputs[axis], col=13)
+        faded = b.math(f"Faded {channel}", "ADD", logs.outputs[axis], fade.outputs[0], col=13)
+        e = b.math(f"Exp {channel}", "EXPONENT", faded.outputs[0], col=13)
         b.link(e.outputs[0], rgb.inputs[channel])
     b.link(rgb.outputs[0], go.inputs["Colour"])
 
@@ -304,7 +381,7 @@ def build_world(world: "bpy.types.World", state: SkyState, quality: Quality, alt
             tree.nodes.remove(node)
 
     params = atmosphere_params(state, quality, altitude_m)
-    group = _lookup_group(table_image(params), table_key(params))
+    group = _lookup_group(table_image(params), table_key(params), below_fade_per_deg(params))
 
     b = NodeBuilder(tree)
     rt = _Runtime(b, 0)
@@ -318,8 +395,9 @@ def build_world(world: "bpy.types.World", state: SkyState, quality: Quality, alt
     b.link(sun_dir, sky.inputs["Sun Direction"])
     night_colour, moon_colour = build_night(b, direction, quality, rt)
 
-    # The sun disc, for camera rays only (the Sun light object lights the scene): inside the disc radius, the runtime
-    # disc colour with Blender's limb darkening. r = |view x sun| / sin(radius) is exact near the sun, unlike acos.
+    # The sun disc, for camera rays only (the Sun light object lights the scene), drawn like Cycles' Nishita node: inside
+    # the disc radius and above the Earth's limb, mix(bottom, top, y) with y = (view elevation - sun elevation) / size
+    # + 0.5, times limb darkening, added to the sky. r = |view x sun| / sin(radius) is exact near the sun, unlike acos.
     half = 0.5 * float(SUN_SIZE_RAD)
     to_sun = b.vmath("Sun Alignment", "DOT_PRODUCT", direction, sun_dir, col=1)
     in_disc = b.math("Sun Disc Mask", "GREATER_THAN", to_sun.outputs["Value"], math.cos(half), col=2)
@@ -332,8 +410,23 @@ def build_world(world: "bpy.types.World", state: SkyState, quality: Quality, alt
     limb.inputs[2].default_value = 1.0 - LIMB_DARKENING
     path = b.add("ShaderNodeLightPath", "Ray Type", 1)
     seen = b.math("Sun Disc Seen", "MULTIPLY", in_disc.outputs[0], path.outputs["Is Camera Ray"], col=4)
-    weight = b.math("Sun Disc Weight", "MULTIPLY", seen.outputs[0], limb.outputs[0], col=5)
-    disc = b.vmath("Sun Disc", "SCALE", rt("sun_disc_rgb"), col=5, scale=weight.outputs[0])
+    dz = b.add("ShaderNodeSeparateXYZ", "Disc View XYZ", 1)
+    b.link(direction, dz.inputs[0])
+    sz = b.add("ShaderNodeSeparateXYZ", "Disc Sun XYZ", 1)
+    b.link(sun_dir, sz.inputs[0])
+    view_el = b.math("Disc View Elevation", "ARCSINE", b.math("Disc View Z", "MINIMUM", dz.outputs["Z"], 1.0, col=2).outputs[0], col=3)
+    sun_el = b.math("Disc Sun Elevation", "ARCSINE", b.math("Disc Sun Z", "MINIMUM", sz.outputs["Z"], 1.0, col=2).outputs[0], col=3)
+    above_limb = b.math("Disc Above Earth Limb", "GREATER_THAN", view_el.outputs[0], -earth_intersection_angle(params.altitude_m), col=4)
+    rise = b.math("Disc Rise", "SUBTRACT", view_el.outputs[0], sun_el.outputs[0], col=4)
+    ramp = b.math("Disc Ramp", "MULTIPLY_ADD", rise.outputs[0], 1.0 / float(SUN_SIZE_RAD), col=5)
+    ramp.inputs[2].default_value = 0.5
+    colour = b.add("ShaderNodeMix", "Sun Disc Colour", 5, data_type="VECTOR", clamp_factor=True)
+    b.link(ramp.outputs[0], colour.inputs[0])
+    b.link(rt("sun_disc_bottom_rgb"), colour.inputs[4])
+    b.link(rt("sun_disc_top_rgb"), colour.inputs[5])
+    visible = b.math("Sun Disc Visible", "MULTIPLY", seen.outputs[0], above_limb.outputs[0], col=5)
+    weight = b.math("Sun Disc Weight", "MULTIPLY", visible.outputs[0], limb.outputs[0], col=5)
+    disc = b.vmath("Sun Disc", "SCALE", colour.outputs[1], col=6, scale=weight.outputs[0])
     with_disc = b.vmath("Sky With Disc", "ADD", sky.outputs["Colour"], disc.outputs[0], col=6)
 
     mix = b.add("ShaderNodeMix", "Night Mix", 10, data_type="RGBA", blend_type="ADD")
@@ -363,11 +456,13 @@ def world_runtime(
 
     ``sky_rotation`` is ``stars.sky_rotation_matrix`` (celestial to world axes), so its columns are the celestial axes
     in world space; ``planets`` maps names in ``PLANET_COLORS`` to (world direction, apparent magnitude), planets not
-    given are hidden (direction straight down, strength 0). ``sun_disc_rgb`` is the disc-centre radiance of ``params``
-    at the sun's elevation (``skymodel.sun_disc_radiance``). The moon's phase needs no input: the disc is shaded from
+    given are hidden (direction straight down, strength 0). ``sun_disc_bottom_rgb`` and ``sun_disc_top_rgb`` are the
+    disc's edge radiances of ``params`` at the sun's elevation (``skymodel.sun_disc_edges``, in the working colour space
+    of ``params``). The moon's phase needs no input: the disc is shaded from
     the sun and moon directions.
     """
     z = sun_direction[2]
+    disc_bottom, disc_top = sun_disc_edges(params, math.asin(min(max(z, -1.0), 1.0)))
     columns = [tuple(float(sky_rotation[i][j]) for i in range(3)) for j in range(3)]
     values: dict[str, float | tuple] = {
         "sun_direction": tuple(float(c) for c in sun_direction),
@@ -377,7 +472,8 @@ def world_runtime(
         "celestial_z": columns[2],
         "celestial_pole": columns[2],  # celestial north in world axes: orients the moon map
         "night_factor": night_factor(sun_elevation_deg(z)),
-        "sun_disc_rgb": sun_disc_radiance(params, math.asin(min(max(z, -1.0), 1.0))),
+        "sun_disc_bottom_rgb": disc_bottom,
+        "sun_disc_top_rgb": disc_top,
     }
     for name in PLANET_COLORS:
         direction, magnitude = planets.get(name, ((0.0, 0.0, -1.0), None))

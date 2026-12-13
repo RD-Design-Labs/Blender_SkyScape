@@ -16,7 +16,9 @@ Ported from Blender's ``blender-v5.1-release`` branch (head ec6e62d4, last chang
 The XYZ to scene-linear matrix is the one Cycles builds (``intern/cycles/util/colorspace.cpp``,
 ``get_xyz_to_scene_linear_rgb``): Blender's OCIO config has an ``aces_interchange`` role, so XYZ is taken as D65 and
 the result is the config's "Linear Rec.709" matrix from D65 XYZ (no E to D65 adaptation: checked against the rendered
-sun disc, which this matrix matches to 0.15% in every channel and the E-adapted one misses by up to 18%).
+sun disc, which this matrix matches to 0.15% in every channel and the E-adapted one misses by up to 18%). In a file
+whose working space is not Rec.709, Cycles uses D65 XYZ to that working space (checked in an ACEScg file: the OCIO
+"Linear CIE-XYZ D65" to ACEScg matrix matches the node to 0.05%); ``AtmosphereParams.xyz_to_rgb`` carries it.
 
 Blender evaluates the sky into a 512 x 256 texture and Cycles interpolates it. Multiple scattering is evaluated directly
 at the requested directions: its texels sit exactly where Cycles reads them, so the texture only adds interpolation
@@ -25,7 +27,7 @@ half a texel off from where Cycles reads them (up to 0.7 degrees near the zenith
 Rows of many directions per elevation are sped up by interpolating in mu (see ``_phase_free_sums``).
 
 Units: angles in radians, altitude in metres; radiance in Blender's node scale (the value the Sky Texture node
-outputs), linear Rec.709. The sky is mirror-symmetric about the sun's vertical plane, so a view direction is given by
+outputs), linear RGB in the space of ``AtmosphereParams.xyz_to_rgb`` (Rec.709 by default). The sky is mirror-symmetric about the sun's vertical plane, so a view direction is given by
 its elevation and its azimuth measured from the sun's azimuth (0 = towards the sun, pi = away).
 """
 
@@ -34,33 +36,40 @@ from functools import lru_cache
 
 import numpy as np
 
+Matrix3 = tuple[tuple[float, float, float], tuple[float, float, float], tuple[float, float, float]]
+
+# XYZ (D65) -> linear Rec.709: Blender 5.1's config.ocio, colorspace "Linear Rec.709" (its MatrixTransform).
+XYZ_TO_REC709_ROWS: Matrix3 = (
+    (3.2409699, -1.5373832, -0.4986108),
+    (-0.9692436, 1.8759675, 0.0415551),
+    (0.0556301, -0.2039770, 1.0569715),
+)
+
 
 @dataclass(frozen=True)
 class AtmosphereParams:
-    """The Sky Texture node's Nishita inputs. ``altitude_m`` in metres; densities are the node's multipliers."""
+    """The Sky Texture node's Nishita inputs. ``altitude_m`` in metres; densities are the node's multipliers.
+
+    ``xyz_to_rgb`` is the D65 XYZ to scene-linear matrix of the file's working colour space (rows; Rec.709 by
+    default): the node outputs radiance in the working space, so the model does too."""
 
     altitude_m: float
     air_density: float
     aerosol_density: float
     ozone_density: float
     multiple_scattering: bool
+    xyz_to_rgb: Matrix3 = XYZ_TO_REC709_ROWS
 
 
 SUN_SIZE_RAD = np.radians(0.545)  # the disc size SkyScape uses (node default 0.545 degrees)
 
-# XYZ (D65) -> linear Rec.709: Blender 5.1's config.ocio, colorspace "Linear Rec.709" (its MatrixTransform).
-XYZ_TO_REC709 = np.array(
-    [
-        [3.2409699, -1.5373832, -0.4986108],
-        [-0.9692436, 1.8759675, 0.0415551],
-        [0.0556301, -0.2039770, 1.0569715],
-    ]
-)
+XYZ_TO_REC709 = np.array(XYZ_TO_REC709_ROWS)
 
 
-def _xyz_to_rgb(xyz: np.ndarray) -> np.ndarray:
-    """XYZ (..., 3) to linear Rec.709, negative channels clamped to 0 like Cycles' ``xyz_to_rgb_clamped``."""
-    return np.maximum(xyz @ XYZ_TO_REC709.T, 0.0)
+def _xyz_to_rgb(xyz: np.ndarray, matrix: Matrix3 = XYZ_TO_REC709_ROWS) -> np.ndarray:
+    """XYZ (..., 3) to linear RGB by ``matrix`` (rows), negative channels clamped to 0 like Cycles'
+    ``xyz_to_rgb_clamped`` (which clamps in the working space)."""
+    return np.maximum(xyz @ np.asarray(matrix, dtype=float).T, 0.0)
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -624,7 +633,7 @@ def sky_radiance(
     view_elevation_rad: np.ndarray,
     azimuth_from_sun_rad: np.ndarray,
 ) -> np.ndarray:
-    """Sky radiance without the sun disc, linear Rec.709 at the node's scale, shape ``view.shape + (3,)``.
+    """Sky radiance without the sun disc, linear RGB (``params.xyz_to_rgb``) at the node's scale, shape ``view.shape + (3,)``.
 
     ``view_elevation_rad`` and ``azimuth_from_sun_rad`` (radians, broadcast together) give view directions; below the
     horizon the result is the ground the node draws (single scattering: the horizon faded out; multiple scattering:
@@ -638,33 +647,45 @@ def sky_radiance(
         xyz = _ms_sky_xyz(params, float(sun_elevation_rad), elev, az)
     else:
         xyz = _ss_sky(params, float(sun_elevation_rad), elev, az)
-    return _xyz_to_rgb(xyz).reshape(*shape, 3)
+    return _xyz_to_rgb(xyz, params.xyz_to_rgb).reshape(*shape, 3)
 
 
-def _earth_intersection_angle(altitude_m: float) -> float:
+def earth_intersection_angle(altitude_m: float) -> float:
     """``SKY_earth_intersection_angle``: how far below the horizon the Earth's limb is (radians)."""
     return float(np.pi / 2 - np.arcsin(_MS_EARTH_RADIUS / (_MS_EARTH_RADIUS + altitude_m / 1000.0)))
 
 
-def sun_disc_radiance(params: AtmosphereParams, sun_elevation_rad: float) -> tuple[float, float, float]:
-    """Radiance the node adds at the centre of the sun disc (sun size 0.545 degrees, intensity 1), linear Rec.709.
+def sun_disc_edges(
+    params: AtmosphereParams, sun_elevation_rad: float
+) -> tuple[tuple[float, float, float], tuple[float, float, float]]:
+    """The node's two sun pixels (``pixel_bottom``, ``pixel_top``): disc radiance at the bottom and top edge of the
+    disc (sun size 0.545 degrees, intensity 1), linear RGB (``params.xyz_to_rgb``), sky not included.
 
-    The sky behind the disc is not included (``sky_radiance`` gives it). Negative channels are clamped to 0 (Cycles
-    clamps after adding the sky, so a reddened disc's blue can also hide a little sky; ignored here). Zeros when the
+    Cycles draws the disc at ``mix(bottom, top, y)`` with ``y = (view elevation - sun elevation) / size + 0.5``, times
+    limb darkening, only where the view elevation is above the Earth's limb (``-earth_intersection_angle``), then adds
+    the sky. Each edge is clamped to 0 on its own (Cycles clamps after adding the sky; ignored here). Zeros when the
     node draws no disc: the disc centre below the Earth's limb (or, for single scattering, the whole disc below the
-    horizon)."""
+    horizon). Single scattering evaluates an edge below the horizon at the horizon, like the node."""
     el = float(sun_elevation_rad)
     half = SUN_SIZE_RAD / 2.0
-    if el <= -_earth_intersection_angle(params.altitude_m):
-        return (0.0, 0.0, 0.0)
+    zero = (0.0, 0.0, 0.0)
+    if el <= -earth_intersection_angle(params.altitude_m):
+        return zero, zero
     solid_angle = 2.0 * np.pi * (1.0 - np.cos(half))
     if params.multiple_scattering:
-        xyz = 0.5 * (_ms_sun_xyz(params, el - half, solid_angle) + _ms_sun_xyz(params, el + half, solid_angle))
+        bottom = _ms_sun_xyz(params, el - half, solid_angle)
+        top = _ms_sun_xyz(params, el + half, solid_angle)
     else:
         if el + half <= 0.0:
-            return (0.0, 0.0, 0.0)
+            return zero, zero
         bottom = _ss_sun_xyz(params, max(el - half, 0.0), solid_angle)
         top = _ss_sun_xyz(params, max(el + half, 0.0), solid_angle)
-        xyz = 0.5 * (bottom + top)
-    r, g, b = _xyz_to_rgb(xyz)
-    return (float(r), float(g), float(b))
+    rgb = _xyz_to_rgb(np.stack([bottom, top]), params.xyz_to_rgb)
+    return tuple(float(c) for c in rgb[0]), tuple(float(c) for c in rgb[1])  # type: ignore[return-value]
+
+
+def sun_disc_radiance(params: AtmosphereParams, sun_elevation_rad: float) -> tuple[float, float, float]:
+    """Radiance the node adds at the centre of the sun disc (sun size 0.545 degrees, intensity 1), linear RGB
+    (``params.xyz_to_rgb``): the mean of ``sun_disc_edges``. Zeros when the node draws no disc."""
+    bottom, top = sun_disc_edges(params, sun_elevation_rad)
+    return tuple(0.5 * (b + t) for b, t in zip(bottom, top, strict=True))  # type: ignore[return-value]
