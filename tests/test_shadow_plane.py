@@ -242,3 +242,18 @@ def test_two_scenes_keep_their_own_shadow_materials():
         remove_sky(ctx_b)
         bpy.data.scenes.remove(scene_a)
         bpy.data.scenes.remove(scene_b)
+
+
+def test_plane_is_64_km_and_keeps_the_camera_10_km_inside_at_low_sun(rig):
+    """64 km across (a power of two, reaches the ~30 km a low sun throws shadows); its slide toward a low sun under high cloud is
+    capped so the camera stays at least 10 km from the edge."""
+    scene, handle, cam = rig
+    build_shadow_plane(handle, (_layer(altitude=4000.0),), "draft")
+    cam.location = (0.0, 0.0, 0.0)
+    scene.view_layers[0].update()
+    update_shadow_plane(handle, 0.0, _dir(90.0, 3.0))
+    plane = handle.shadow_plane
+    scene.view_layers[0].update()
+    assert tuple(plane.dimensions[:2]) == pytest.approx((64000.0, 64000.0), rel=1e-6)
+    offset = math.hypot(plane.location.x, plane.location.y)
+    assert 32000.0 - offset >= 10000.0 - 1e-3
