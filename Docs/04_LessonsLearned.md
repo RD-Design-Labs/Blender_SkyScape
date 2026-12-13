@@ -254,3 +254,13 @@ Test trap: with one node, the lamp-calibration test must switch the disc back of
 disc adds 21.5 (`scratch/disc_ref.py`). Render trap: this test scene renders EEVEE frames black with alpha 0 when a fresh 40 km ground and a
 far clip are added in background mode (Cycles is fine); not investigated. The intermittent ~70 s stall recurred in about 1 in 5 GUI runs
 (frame 2 after the sky was built or its nodes changed), and never with `--log gpu.shader` or `--debug-gpu-shader-source` on: a timing race.
+
+## [performance] Attribute-driven world values: what updates, what costs (2026-12-12)
+Spike for a table sky (`Docs/Ideas/own-sky-table.md`, `scripts/spike_own_sky/`). A View Layer Attribute reading a Scene custom
+property: changing it re-renders the Rendered viewport for about 43 ms even with the full cloud graph, but the **world light probe
+does not re-bake**, and `scene.update_tag()` does not re-bake it either (and costs 358 ms); only `world.update_tag()` does. Any world
+update with the cloud graph costs about 330 ms whatever changed (probe 128: 362 ms, 1024: 762 ms): the cost is the code regeneration
+of the 0.5 MB world shader, not the probe. In an **animation render**, a value set by a frame handler (custom property, or a
+registered PropertyGroup property set from Python) does **not** reach the render unless the handler also calls `scene.update_tag()`;
+with it, frames match fresh stills exactly, world lighting included. Panorama bakes: never bilinear-blend across the horizon (sky about
+150, ground about 2: one row came out 7x too bright).
