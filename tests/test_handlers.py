@@ -523,3 +523,35 @@ def test_undo_and_redo_of_an_atmosphere_change_keep_the_table_filled(addon):
         assert all(world_nodes._table_pixels_present(i) for i in tables), "redo brought back a blank sky table"
     finally:
         bpy.ops.wm.read_factory_settings(use_empty=True)
+
+
+def test_handler_skips_the_probe_refresh_during_a_render(ui_scene, monkeypatch):
+    """Final review I2: in a render the scene tag already re-bakes the probe; ``note_sun`` would add a world update (about
+    330 ms with clouds) per frame and register a timer from the render thread. Outside a render it still runs."""
+    bpy.ops.skyscape.create_sky()
+    calls = []
+    monkeypatch.setattr(driver, "note_sun", lambda world, direction: calls.append(world.name))
+    monkeypatch.setattr(handlers, "_render_depth", 1)  # what render_init leaves during a render
+    handlers.frame_change_handler(ui_scene)
+    assert calls == []
+    monkeypatch.setattr(handlers, "_render_depth", 0)
+    handlers.frame_change_handler(ui_scene)
+    assert len(calls) == 1
+
+
+def test_probe_refresh_runs_before_the_shadow_plane(ui_scene, monkeypatch):
+    """Ledger T6: ``note_sun`` comes before the plane update, so a plane that fails cannot stop the probe following the sun."""
+    bpy.ops.skyscape.create_sky()
+    order = []
+    monkeypatch.setattr(driver, "note_sun", lambda *a, **k: order.append("note_sun"))
+
+    def broken_plane(*_a, **_k):
+        order.append("plane")
+        raise RuntimeError("plane broke")
+
+    monkeypatch.setattr(driver, "update_shadow_plane", broken_plane)
+    handle = find_owned(bpy.context)
+    assert handle.shadow_plane is not None
+    with pytest.raises(RuntimeError):
+        driver.update_sky_time(handle, ui_scene.skyscape)
+    assert order == ["note_sun", "plane"]

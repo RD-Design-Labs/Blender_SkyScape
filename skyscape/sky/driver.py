@@ -265,11 +265,20 @@ def compute_frame(settings, utc: datetime, simulated_seconds: float | None = Non
     )
 
 
-def update_sky_time(handle: SkyHandle, settings, utc: datetime | None = None, simulated_seconds: float | None = None) -> SkyFrame | None:
+def update_sky_time(
+    handle: SkyHandle,
+    settings,
+    utc: datetime | None = None,
+    simulated_seconds: float | None = None,
+    refresh_probe: bool = True,
+) -> SkyFrame | None:
     """Move everything the sky draws to a moment (default: the chosen time). No node is added or removed.
 
-    Writes the moment's runtime values to the user's scene once, then moves the lamp, compass and shadow plane, then
-    lets ``probe_refresh.note_sun`` decide whether the world light probe re-bakes."""
+    Writes the moment's runtime values to the user's scene once, then moves the lamp and compass, lets
+    ``probe_refresh.note_sun`` decide whether the world light probe re-bakes, then moves the shadow plane.
+    ``refresh_probe=False`` skips ``note_sun``: the frame handler passes it during a render, where its scene tag
+    already re-bakes the probe and a world tag would only regenerate the world shader (and register a timer from
+    the render thread)."""
     if handle.world is None:
         return None
     state = effective_state(settings)
@@ -282,9 +291,10 @@ def update_sky_time(handle: SkyHandle, settings, utc: datetime | None = None, si
     if handle.compass is not None:
         handle.compass.rotation_euler = (0.0, 0.0, -math.radians(float(settings.north_offset_deg)))
         handle.compass.hide_viewport = not settings.show_compass
+    if refresh_probe:
+        note_sun(handle.world, frame.sun_direction)  # re-bakes the world light probe, throttled; before the plane, which can fail
     if handle.shadow_plane is not None:
         update_shadow_plane(handle, frame.simulated_seconds, frame.sun_direction)
-    note_sun(handle.world, frame.sun_direction)  # re-bakes the world light probe, throttled
     return frame
 
 

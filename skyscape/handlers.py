@@ -3,7 +3,8 @@
 ``frame_change_handler`` runs after every frame change (viewport scrub, playback and render). For a scene with a SkyScape
 sky it computes the moment to show (the timelapse mapping when the timelapse is on, else the manual time, which may be
 keyframed) and calls ``driver.update_sky_time``, which writes runtime values on the scene. During a render it also
-tags the scene (``scene.update_tag()``): without that an animation render can keep the first frame's values. The
+tags the scene (``scene.update_tag()``): without that an animation render can keep the first frame's values; that tag
+also re-bakes the world light probe, so the throttled probe refresh (``probe_refresh.note_sun``) is skipped. The
 render_init / render_complete / render_cancel handlers tell it a render is running, because a background render has
 no render job for ``bpy.app.is_job_running``. A scene without a SkyScape sky is never touched.
 
@@ -76,13 +77,14 @@ def _drive_sky(scene) -> None:
     if handle is None:
         return
     spec = _spec_for(settings) if settings.tl_enabled else None
+    in_render = rendering()
     if spec is None:  # manual time (possibly keyframed), or a timelapse span that does not exist here
-        driver.update_sky_time(handle, settings)
+        driver.update_sky_time(handle, settings, refresh_probe=not in_render)
     else:
         frame = scene.frame_current
         utc = time_at_frame(spec, frame, float(settings.latitude_deg), float(settings.longitude_deg))
-        driver.update_sky_time(handle, settings, utc, simulated_seconds_at_frame(spec, frame))
-    if rendering():
+        driver.update_sky_time(handle, settings, utc, simulated_seconds_at_frame(spec, frame), refresh_probe=not in_render)
+    if in_render:
         scene.update_tag()  # a render only sees runtime values a frame handler wrote if the scene is tagged; the viewport needs no tag
 
 
