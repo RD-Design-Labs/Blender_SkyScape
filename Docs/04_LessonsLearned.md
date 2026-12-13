@@ -327,8 +327,8 @@ shadow's **position**; check softness separately, by eye.
 ## [color] [nishita] A .blend can work in ACEScg: the Sky node follows the working space, a precomputed table does not (2026-12-13)
 Met in own-sky-table Task 7. Blender 5.x stores a **working colour space per file** (`bpy.data.colorspace.working_space`); the
 owner's test scene `Tester_001.blend` uses **ACEScg** (view ACES 2.0 sRGB). Cycles builds the Sky Texture's XYZ-to-RGB matrix for the
-file's working space, so the live Nishita node is right in any file. The sky table holds **linear Rec.709** values (the port uses the
-Rec.709 matrix), and an image read as Non-Color is taken as working-space numbers unchanged: in an ACEScg file the sky comes out with
+file's working space, so the live Nishita node is right in any file. Until Task 7a the sky table held **linear Rec.709** values (the port used the
+Rec.709 matrix; fixed in Task 7a, see the next entry), and an image read as Non-Color is taken as working-space numbers unchanged: in an ACEScg file the sky comes out with
 green right and red/blue wrong. Measured with a bare node in that file (aerosol 1): sun -7.4 deg, view 40 deg up, model/node red 0.19,
 blue 1.12; sun 3 deg, view 5 deg up, red 1.25, blue 0.72. The reference tests did not catch it because they render in a fresh file
 (Linear Rec.709). Any precomputed colour (table, lamp colour) must be converted to the file's working space, and a test needs one
@@ -343,7 +343,10 @@ gives the same matrix; the CIE-XYZ E route misses by 10%). `world_nodes.working_
 matrices as a fallback. (2) **`bpy.ops.wm.set_working_color_space(working_space=..., convert_colors=False)` changes it from a
 script, even in background mode**, but it returns `{'CANCELLED'}` with "Can't change working space with modified images, save them
 first" while any image is dirty, and **generated images whose pixels were set from Python (the sky table, the star map) are
-dirty**. A test must drop them first; a user with a SkyScape sky has to save the file before switching the working space.
+dirty**. A test must drop them first. **Saving does not help** (checked in the final fix wave, 5.1.1, background): after
+`save_as_mainfile`, a second `save_mainfile` and a reopen (the load handler refills the table and star map), both images are still
+dirty and the switch is still CANCELLED; a saved file cannot hold a generated image's pixels, so it never clears the flag. What works:
+**Remove Sky, switch the working space, Create Sky** (no dirty image left, the switch FINISHES, and the new sky is built in the new space).
 (3) The test runner (`run_tests.py`) passes only path arguments to pytest: `-k` and `-s` are dropped. Use node ids.
 
 ## [nishita] [sun] Cycles' sun disc is a bottom-to-top ramp cut at the Earth's limb, not one colour (2026-12-13)

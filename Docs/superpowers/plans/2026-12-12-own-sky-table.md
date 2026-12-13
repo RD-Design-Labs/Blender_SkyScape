@@ -15,6 +15,18 @@ update only to refresh its light probe (throttled, `sky/probe_refresh.py`); fina
 **Spec:** `Docs/superpowers/specs/2026-12-11-skyscape-design.md` (approach A, unchanged) plus the spike report
 `Docs/Ideas/own-sky-table.md`, which this plan implements. Spike code: `scripts/spike_own_sky/` (read `spike_sky.py` before Tasks 3 and 4).
 
+> **Note (2026-12-13, final fix wave): where the code deliberately differs from the task text below.** The task text is kept
+> as written; read it with these changes. (1) **Ruling R10:** one lookup group per table key, `SkyScape Sky Table Lookup <key>`,
+> not one shared `SkyScape Sky Table Lookup` group (Task 4): a shader node group cannot take an image input, so a group is tied to
+> its table; `_drop_unused_tables` removes groups no world uses, then images no owned group reads. (2) **Task 7a:** the runtime
+> field `sun_disc_rgb` (Tasks 1 and 4) became `sun_disc_bottom_rgb` and `sun_disc_top_rgb` (Cycles' bottom-to-top disc ramp, cut at
+> the Earth's limb); `skytable.lookup` (Task 3) takes a keyword-only `fade_per_deg` (`below_fade_per_deg(params)`), and below the
+> lowest tile (-12 deg) it fades that tile by `exp(fade_per_deg * (e + 12))`, so "-30 equals the -12 tile result" (Task 3 test
+> list) is now "-30 equals the -12 tile times that fade"; the table and disc colours are in the file's working colour space
+> (`AtmosphereParams.xyz_to_rgb`, part of the table key). (3) **Final fix wave:** table alpha marks a filled table (texels A = 1, the
+> image's generated colour A = 0) and the lookup multiplies by it, so a blank table draws black (table version 3); `undo_post` /
+> `redo_post` handlers refill a table an undo brought back blank; the frame handler skips `note_sun` during renders.
+
 ## Global Constraints
 
 - Blender 5.0+ (`blender_version_min = "5.0.0"`); Python 3.11 and 3.13. GPL-3.0-or-later; ported Blender code (GPL-2.0-or-later) is compatible: credit it in `README.md` and the module docstring.
