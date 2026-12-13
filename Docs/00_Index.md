@@ -10,6 +10,7 @@
 |------|------------|
 | `superpowers/specs/2026-12-11-skyscape-design.md` | Approved v1 design: goals, non-goals, anti-goals, decisions |
 | `superpowers/plans/2026-12-11-skyscape-implementation.md` | Task-by-task implementation plan |
+| `superpowers/plans/2026-12-12-own-sky-table.md` | Own sky table rewrite (Nishita port, attribute-driven time): awaiting the owner's review |
 | `05_Testing.md` | How to run the tests, why the flags matter, and visual-check records (renders in `renders/task15/`) |
 | `04_LessonsLearned.md` | Tagged Blender surprises. grep by symptom or `[tag]` |
 | `Ideas/`, `ToDo/`, `Done/` | Idea conveyor (see the `idea` skill) |
