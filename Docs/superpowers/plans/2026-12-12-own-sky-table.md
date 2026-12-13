@@ -203,4 +203,4 @@ update only to refresh its light probe (throttled, `sky/probe_refresh.py`); fina
 - [x] **Step 1: Benchmark** on copies of the test scene: `-- 8 none,timelapse-draft,timelapse-standard` and `scratch/probe9.py`-style frame split; record before (main) and after in `Docs/05_Testing.md`. Expected order of magnitude: Standard timelapse step well under 200 ms on the laptop (the frame change of the test scene itself is about 240 ms with Simplify off).
 - [x] **Step 2: Render sheets for the owner**: `scripts/render_validation_matrix.py` and `scripts/render_tier_compare.py` on `main` and on the branch (same seed), plus sunrise, golden hour, blue hour and night panoramas side by side; note numeric differences next to each.
 - [x] **Step 3: Docs**: LessonsLearned entry for every Blender surprise met; index the new modules; spec note; README credit.
-- [ ] **Step 4: Owner review** — stop here with the sheets and numbers; merge to `main` (`--no-ff`) and push only on the owner's sign-off.
+- [x] **Step 4: Owner review** — stop here with the sheets and numbers; merge to `main` (`--no-ff`) and push only on the owner's sign-off.

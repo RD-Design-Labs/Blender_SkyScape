@@ -10,7 +10,7 @@
 |------|------------|
 | `superpowers/specs/2026-12-11-skyscape-design.md` | Approved v1 design: goals, non-goals, anti-goals, decisions |
 | `superpowers/plans/2026-12-11-skyscape-implementation.md` | Task-by-task implementation plan |
-| `superpowers/plans/2026-12-12-own-sky-table.md` | Own sky table rewrite (Nishita port, attribute-driven time): Tasks 1-7 done on `feature/own-sky-table`, awaiting the owner's review of the sheets in `renders/own-sky-table/` and the numbers in `05_Testing.md` |
+| `superpowers/plans/2026-12-12-own-sky-table.md` | Own sky table rewrite (Nishita port, attribute-driven time): done, owner signed off the sheets 2026-12-13, merged to `main`; idea in `Done/own-sky-table.md`. Open owner decisions: Draft twilight (R7), shadow-plane frame time, packing the table |
 | `05_Testing.md` | How to run the tests, why the flags matter, and visual-check records (renders in `renders/task15/`) |
 | `04_LessonsLearned.md` | Tagged Blender surprises. grep by symptom or `[tag]` |
 | `Ideas/`, `ToDo/`, `Done/` | Idea conveyor (see the `idea` skill) |
@@ -53,7 +53,7 @@ scripts/make_astro_reference.py  dev-only reference generator (PyEphem) for test
 scripts/bundle_zoneinfo.py        dev-only: copies tzdata zone files into skyscape/data/zoneinfo/
 scripts/benchmark_viewport.py  dev-only: sky table build time (TABLE lines), viewport frame time per quality tier, `breakdown` (per component) and `timelapse-<tier>` (real frame handler) modes (GUI Blender, copy of a scene); render_tier_compare.py renders the tiers side by side
 scripts/make_sky_reference.py   dev-only: Cycles renders of a bare Nishita node -> tests/data/nishita_reference.json (background Blender)
-scripts/spike_own_sky/          dev-only spike: Nishita baked into a sky table read with an attribute-driven sun (look, viewport cost, render behaviour); see Docs/Ideas/own-sky-table.md (historical: cost_probe.py's Nishita variant no longer runs)
+scripts/spike_own_sky/          dev-only spike: Nishita baked into a sky table read with an attribute-driven sun (look, viewport cost, render behaviour); see Docs/Done/own-sky-table.md (historical: cost_probe.py's Nishita variant no longer runs)
 scripts/make_validation_reference.py  dev-only: fresh PyEphem + USNO reference for tests/data/validation_reference.json
 scripts/validate_light_curve.py, render_validation_matrix.py, safety_check.py  dev-only Task 21 checks (see Docs/Done/validation-report.md)
 scripts/smoke_installed.py  dev-only: smoke path against the installed extension zip in a clean profile

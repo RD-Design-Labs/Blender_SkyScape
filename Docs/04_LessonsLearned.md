@@ -256,7 +256,7 @@ far clip are added in background mode (Cycles is fine); not investigated. The in
 (frame 2 after the sky was built or its nodes changed), and never with `--log gpu.shader` or `--debug-gpu-shader-source` on: a timing race.
 
 ## [performance] Attribute-driven world values: what updates, what costs (2026-12-12)
-Spike for a table sky (`Docs/Ideas/own-sky-table.md`, `scripts/spike_own_sky/`). A View Layer Attribute reading a Scene custom
+Spike for a table sky (`Docs/Done/own-sky-table.md`, `scripts/spike_own_sky/`). A View Layer Attribute reading a Scene custom
 property: changing it re-renders the Rendered viewport for about 43 ms even with the full cloud graph, but the **world light probe
 does not re-bake**, and `scene.update_tag()` does not re-bake it either (and costs 358 ms); only `world.update_tag()` does. Any world
 update with the cloud graph costs about 330 ms whatever changed (probe 128: 362 ms, 1024: 762 ms): the cost is the code regeneration
