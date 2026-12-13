@@ -5,6 +5,12 @@ from the ground toward the sun crosses each shadow-casting layer (the plane stan
 reached by shifting along the sun direction), so shadows line up with the clouds overhead and drift with the same wind clock.
 Thin high cloud (cirrus, cirrostratus, cirrocumulus) casts no shadow here: the Sun strength already carries its dimming.
 
+The material reads the moment from the user scene's runtime values (``runtime``): the wind clock ``cloud_clock_s`` and
+``sun_direction``. Each layer's wind vector and its rise above the plane (``rise_m``) are build-time constants; the shift
+along the sun, ``(sx, sy, 0) * rise_m / max(sz, 0.1)``, is computed in nodes. The material is per user scene and the plane
+is rendered by that scene, so the View Layer attributes read the right scene's values. Per frame only the plane object
+moves (``update_shadow_plane``); no node is written.
+
 The plane keeps its pattern in world coordinates and only its footprint follows the camera, so it never ends.
 Units: metres, seconds, degrees at the cloud-model boundary, radians inside nodes.
 """
@@ -17,12 +23,15 @@ from ..constants import FOR_SCENE_PROP, OWNED_PROP, Quality, owned_name
 from .cloud_nodes import EVOLUTION_SECONDS, KIND_SHAPE, NOISE_DETAIL, _wind_angle_rad, _wind_to_vector, density_group
 from .cloudmodel import CloudLayer
 from .nodebuilder import NodeBuilder
+from .runtime import runtime_socket
 from .scene_setup import SkyHandle
 
 SHADOW_HALF_SIZE_M = 32000.0  # 64 km across: a low sun throws cloud shadows up to about 30 km
 MAX_SUN_OFFSET_M = SHADOW_HALF_SIZE_M - 10000.0  # the camera stays at least 10 km inside the edge
 NO_SHADOW_KINDS = ("cirrus", "cirrostratus", "cirrocumulus")
 MATERIAL_NAME = owned_name("Cloud Shadow")
+BASE_ALTITUDE_PROP = "skyscape_base_altitude_m"  # on the plane: the lowest shadow layer's altitude, metres
+MIN_LIFT_SINE = 0.1  # the sun elevation sine below which the shift along the sun stops growing
 
 
 def shadow_layers(layers: tuple[CloudLayer, ...]) -> list[CloudLayer]:
@@ -43,19 +52,27 @@ def _build_material(layers: list[CloudLayer], quality: Quality, user_scene_name:
     b = NodeBuilder(tree)
     geo = b.add("ShaderNodeNewGeometry", "Position", 0)
     dens = density_group()
+    clock = runtime_socket(b, "cloud_clock_s", 0)
+    sun = b.add("ShaderNodeSeparateXYZ", "Sun Components", 0)
+    b.link(runtime_socket(b, "sun_direction", 0), sun.inputs[0])
+    sun_flat = b.add("ShaderNodeCombineXYZ", "Sun Horizontal", 1)  # (sx, sy, 0)
+    b.link(sun.outputs["X"], sun_flat.inputs["X"])
+    b.link(sun.outputs["Y"], sun_flat.inputs["Y"])
+    sz = b.math("Sun Elevation Floor", "MAXIMUM", sun.outputs["Z"], MIN_LIFT_SINE, col=1)
+    lift = b.math("Lift", "DIVIDE", 1.0, sz.outputs[0], col=1)  # horizontal metres per metre of height along the sun ray
+    evo = b.math("Shadow Evolution", "DIVIDE", clock, EVOLUTION_SECONDS, col=1)
+    base_m = layers[0].base_altitude_m if layers else 0.0
     one_minus_total = None
     for idx, layer in enumerate(layers):
         size, stretch, warp, softness, opacity, _reach = KIND_SHAPE[layer.kind]
-        shift = b.add("ShaderNodeCombineXYZ", f"Shadow Layer {idx} Shift", 1)
-        wind = b.add("ShaderNodeCombineXYZ", f"Shadow Layer {idx} Wind Offset", 1)
-        evo = b.add("ShaderNodeValue", f"Shadow Layer {idx} Evolution", 1)
+        rise = b.math(f"Shadow Layer {idx} Rise", "MULTIPLY", lift.outputs[0], layer.base_altitude_m - base_m, col=1)  # rise_m
+        shift = b.vmath(f"Shadow Layer {idx} Shift", "SCALE", sun_flat.outputs[0], col=2, scale=rise.outputs[0])
+        to_x, to_y = _wind_to_vector(layer.wind_speed_ms, layer.wind_direction_deg)
+        wind = b.vmath(f"Shadow Layer {idx} Wind Offset", "SCALE", (to_x, to_y, 0.0), col=2, scale=clock)
         pos = b.vmath(f"Shadow Layer {idx} Position", "ADD", geo.outputs["Position"], shift.outputs[0], col=2)
         node = b.add("ShaderNodeGroup", f"Shadow Layer {idx}", 3)
         node.node_tree = dens
         node[OWNED_PROP] = True
-        node["skyscape_wind_speed_ms"] = layer.wind_speed_ms
-        node["skyscape_wind_from_deg"] = layer.wind_direction_deg
-        node["skyscape_altitude_m"] = layer.base_altitude_m
         node.inputs["Feature Size"].default_value = size
         node.inputs["Stretch"].default_value = stretch
         node.inputs["Warp"].default_value = warp
@@ -98,6 +115,7 @@ def build_shadow_plane(handle: SkyHandle, layers: tuple[CloudLayer, ...], qualit
     plane.data.materials.clear()
     plane.data.materials.append(mat)
     plane["skyscape_layer_count"] = len(casters)
+    plane[BASE_ALTITUDE_PROP] = casters[0].base_altitude_m if casters else 0.0
     plane.visible_camera = False
     plane.visible_glossy = False
     plane.visible_diffuse = False
@@ -111,31 +129,17 @@ def build_shadow_plane(handle: SkyHandle, layers: tuple[CloudLayer, ...], qualit
 
 
 def update_shadow_plane(handle: SkyHandle, simulated_seconds: float, sun_direction: tuple[float, float, float]) -> None:
-    """Per-frame: advance the wind clock and evolution, re-aim the layer shifts along the sun, and centre the plane under the camera
-    (offset toward the sun by the height of the plane above the camera, so shadows reach the ground the camera sees)."""
+    """Per-frame: centre the plane under the camera, offset toward the sun by the height of the plane above the camera
+    (so shadows reach the ground the camera sees). Moves the object only: the material reads the clock and the sun from
+    the runtime values. ``simulated_seconds`` is unused (kept for the per-frame call shape)."""
     plane = handle.shadow_plane
     if plane is None or not plane.data.materials:
         return
-    tree = plane.data.materials[0].node_tree
-    sx, sy, sz = sun_direction
-    lift = 1.0 / max(sz, 0.1)  # horizontal metres per metre of height along the sun ray
-    layer_nodes = sorted(
-        (n for n in tree.nodes if n.bl_idname == "ShaderNodeGroup" and n.name.startswith(owned_name("Shadow Layer "))),
-        key=lambda n: n["skyscape_altitude_m"],
-    )
-    if not layer_nodes:
+    base = float(plane[BASE_ALTITUDE_PROP])  # a built plane always has it
+    if not plane.get("skyscape_layer_count"):
         return
-    base = layer_nodes[0]["skyscape_altitude_m"]
-    for idx, node in enumerate(layer_nodes):
-        to_x, to_y = _wind_to_vector(node["skyscape_wind_speed_ms"], node["skyscape_wind_from_deg"])
-        wind = tree.nodes[owned_name(f"Shadow Layer {idx} Wind Offset")]
-        wind.inputs["X"].default_value = to_x * simulated_seconds
-        wind.inputs["Y"].default_value = to_y * simulated_seconds
-        tree.nodes[owned_name(f"Shadow Layer {idx} Evolution")].outputs[0].default_value = simulated_seconds / EVOLUTION_SECONDS
-        shift = tree.nodes[owned_name(f"Shadow Layer {idx} Shift")]
-        rise = node["skyscape_altitude_m"] - base  # the sun ray crosses this layer this much further along
-        shift.inputs["X"].default_value = sx * lift * rise
-        shift.inputs["Y"].default_value = sy * lift * rise
+    sx, sy, sz = sun_direction
+    lift = 1.0 / max(sz, MIN_LIFT_SINE)
     camera = handle.user_scene.camera
     cx, cy, cz = (camera.matrix_world.translation if camera is not None else (0.0, 0.0, 0.0))
     height = max(base - cz, 0.0)

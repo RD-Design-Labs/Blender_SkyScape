@@ -83,14 +83,12 @@ def test_timelapse_moves_clouds_by_the_linear_wind_clock(ui_scene):
     bpy.ops.skyscape.create_sky()
     s.tl_frame_start, s.tl_frame_end, s.tl_pacing = 1, 101, "dwell"  # dwell bends the sun's clock, never the wind's
     bpy.ops.skyscape.bake_timelapse()
-    nodes = find_owned(bpy.context).world.node_tree.nodes
-    wind = nodes["SkyScape Cloud Layer 0 Wind Offset"]
-    offsets = []
+    clocks = []
     for frame in (1, 51, 101):
         ui_scene.frame_set(frame)
-        offsets.append(np.array([wind.inputs["X"].default_value, wind.inputs["Y"].default_value]))
-    assert np.linalg.norm(offsets[2] - offsets[0]) > 100.0  # clouds travelled hundreds of metres over the day
-    assert np.allclose(offsets[1] - offsets[0], offsets[2] - offsets[1], rtol=1e-4, atol=1e-3)
+        clocks.append(ui_scene["skyscape_rt_cloud_clock_s"])  # the shaders move each layer by its wind times this clock
+    assert clocks[2] - clocks[0] > 3600.0  # hours of wind over the day
+    assert clocks[1] - clocks[0] == pytest.approx(clocks[2] - clocks[1], rel=1e-4, abs=1e-3)
 
 
 def test_handler_ignores_the_sky_scene_itself(ui_scene, monkeypatch):
@@ -187,11 +185,12 @@ def test_handler_survives_a_reversed_frame_range(ui_scene):
     assert driver.timelapse_spec(s, 100, 50) is None
 
 
-def test_handler_survives_a_node_the_user_deleted(ui_scene, capsys):
-    """Review finding: one deleted node in the SkyScape world raised KeyError on every frame; now it logs once."""
+def test_handler_survives_a_broken_sky(ui_scene, capsys):
+    """Review finding: one broken piece of the sky (once a deleted node) raised KeyError on every frame; now it logs once.
+    The per-frame path writes no node any more, so break what it still reads: the shadow plane's base altitude."""
     bpy.ops.skyscape.create_sky()
     handle = find_owned(bpy.context)
-    handle.world.node_tree.nodes.remove(handle.world.node_tree.nodes["SkyScape Cloud Sun Direction"])  # a node the per-frame path still writes (Task 5 moves it to runtime values)
+    del handle.shadow_plane["skyscape_base_altitude_m"]
     handlers._reported.clear()
     handlers.frame_change_handler(ui_scene)
     handlers.frame_change_handler(ui_scene)

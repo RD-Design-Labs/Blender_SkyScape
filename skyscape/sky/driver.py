@@ -29,7 +29,7 @@ from ..astro.sun import sun_position
 from ..astro.timeutil import julian_day
 from ..geo.tz import get_tz, local_to_utc, offset_label
 from ..timeline import TimelapseSpec
-from .cloud_nodes import build_clouds, update_clouds_time
+from .cloud_nodes import build_clouds, clouds_runtime
 from .cloudmodel import VISIBILITY_RANGE_KM, CloudLayer, Locks, SkyState, build_sky_state, effective_cloud_cover
 from .lighting import SunLight, kelvin_to_rgb, sun_light
 from .runtime import write_runtime
@@ -262,8 +262,7 @@ def update_sky_time(handle: SkyHandle, settings, utc: datetime | None = None, si
     frame = compute_frame(settings, moment_utc(settings) if utc is None else utc, simulated_seconds, state)
     params = atmosphere_params(state, settings.quality, float(settings.elevation_m))
     world_values = world_runtime(frame.sun_direction, frame.moon_direction, frame.sky_rotation, frame.planets, params)
-    write_runtime(handle.user_scene, world_values)
-    update_clouds_time(handle.world, frame.simulated_seconds, frame.sun_direction)
+    write_runtime(handle.user_scene, world_values | clouds_runtime(frame.simulated_seconds, frame.sun_direction))
     if handle.shadow_plane is not None:
         update_shadow_plane(handle, frame.simulated_seconds, frame.sun_direction)
     if handle.sun is not None:

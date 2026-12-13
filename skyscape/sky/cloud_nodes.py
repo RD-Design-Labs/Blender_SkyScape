@@ -14,6 +14,11 @@ Node groups (all tagged ``skyscape_owned``):
   wind, seed, sun and sample count are inputs. Six toward-sun samples always exist; ``Sun Samples`` (1, 3 or 6 by quality)
   weights them, so a tier changes values, never topology.
 
+Per-frame values come from the user's scene, never from node writes (see ``runtime``): each layer's wind offset is its
+build-time wind vector (metres per second toward which the pattern moves) times ``cloud_clock_s``, evolution is
+``cloud_clock_s / EVOLUTION_SECONDS``, the sun is ``sun_direction`` and the sunlit colour ``cloud_sun_rgb``.
+``clouds_runtime`` computes those two cloud values for a moment.
+
 Units: metres, seconds, radians at the node boundary (wind direction in the layer data is degrees FROM, clockwise from north).
 """
 
@@ -25,7 +30,10 @@ import bpy
 from ..constants import OWNED_PROP, Quality, owned_name
 from .cloudmodel import CloudLayer
 from .lighting import sun_light
-from .nodebuilder import NodeBuilder, set_value
+from .nodebuilder import NodeBuilder
+from .runtime import FIELDS, attribute_name, runtime_socket
+
+Vec3 = tuple[float, float, float]
 
 MAX_SUN_SAMPLES = 6
 SUN_SAMPLES: dict[str, int] = {"draft": 1, "standard": 3, "high": 6}
@@ -260,10 +268,20 @@ def _wind_angle_rad(from_deg: float) -> float:
     return math.atan2(to_y, to_x)
 
 
+def runtime_input(b: NodeBuilder, field: str, col: int) -> "bpy.types.NodeSocket":
+    """The output of the tree's runtime Attribute node for ``field``, made with ``runtime.runtime_socket`` only if the
+    tree has none yet: the world and the clouds share one node per field, and rebuilding the clouds adds no duplicate."""
+    node = b.tree.nodes.get(owned_name(f"RT {field}"))
+    if node is None or not node.get(OWNED_PROP) or node.bl_idname != "ShaderNodeAttribute" or node.attribute_name != attribute_name(field):
+        return runtime_socket(b, field, col)
+    return node.outputs["Vector"] if FIELDS[field] == 3 else node.outputs["Fac"]
+
+
 def build_clouds(world: "bpy.types.World", layers: tuple[CloudLayer, ...], quality: Quality) -> None:
     """Add (or replace) the cloud layers of a world made by ``world_nodes.build_world`` (call it after that function:
     rebuilding the world drops the cloud nodes). Nodes are named ``SkyScape Cloud ...``; the layers composite over the
-    ``Moon Add`` output, highest first, and feed the Background colour. Node groups are shared datablocks."""
+    ``Moon Add`` output, highest first, and feed the Background colour. Node groups are shared datablocks. Time, sun
+    direction and sun colour are read from the runtime values (``clouds_runtime``), so nothing here changes per frame."""
     tree = world.node_tree
     for node in list(tree.nodes):
         if node.get(OWNED_PROP) and node.name.startswith(CLOUD_PREFIX):
@@ -274,10 +292,10 @@ def build_clouds(world: "bpy.types.World", layers: tuple[CloudLayer, ...], quali
     b = NodeBuilder(tree)
     b._rows = dict.fromkeys(range(30), 20)  # lay cloud nodes out below the sky nodes
 
-    sun = b.add("ShaderNodeCombineXYZ", "Cloud Sun Direction", 0)
-    sun.inputs["Z"].default_value = 1.0
-    sun_col = b.add("ShaderNodeRGB", "Cloud Sun Colour", 0)
-    sun_col.outputs[0].default_value = (1.0, 1.0, 1.0, 1.0)
+    sun = runtime_input(b, "sun_direction", 0)
+    sun_col = runtime_input(b, "cloud_sun_rgb", 0)
+    clock = runtime_input(b, "cloud_clock_s", 0)
+    evo = b.math("Cloud Evolution", "DIVIDE", clock, EVOLUTION_SECONDS, col=1)
     amb_tint = b.add("ShaderNodeRGB", "Cloud Ambient Colour", 0)
     amb_tint.outputs[0].default_value = (0.8, 0.85, 0.95, 1.0)
     # Shaded cloud takes the sky's own colour in that direction (so twilight glow and night darkness come for free).
@@ -289,8 +307,6 @@ def build_clouds(world: "bpy.types.World", layers: tuple[CloudLayer, ...], quali
         gnode = b.add("ShaderNodeGroup", f"Cloud Layer {idx}", 2)
         gnode.node_tree = layer_group(layer.kind)
         _tagged(gnode)
-        gnode["skyscape_wind_speed_ms"] = layer.wind_speed_ms
-        gnode["skyscape_wind_from_deg"] = layer.wind_direction_deg
         gnode.inputs["Altitude"].default_value = layer.base_altitude_m
         gnode.inputs["Thickness"].default_value = layer.thickness_m
         gnode.inputs["Coverage"].default_value = layer.coverage
@@ -298,11 +314,11 @@ def build_clouds(world: "bpy.types.World", layers: tuple[CloudLayer, ...], quali
         gnode.inputs["Wind Angle"].default_value = _wind_angle_rad(layer.wind_direction_deg)
         gnode.inputs["Sun Samples"].default_value = float(SUN_SAMPLES[quality])
         gnode.inputs["Detail"].default_value = NOISE_DETAIL[quality]
-        wind = b.add("ShaderNodeCombineXYZ", f"Cloud Layer {idx} Wind Offset", 1)
-        evo = b.add("ShaderNodeValue", f"Cloud Layer {idx} Evolution", 1)
+        to_x, to_y = _wind_to_vector(layer.wind_speed_ms, layer.wind_direction_deg)
+        wind = b.vmath(f"Cloud Layer {idx} Wind Offset", "SCALE", (to_x, to_y, 0.0), col=1, scale=clock)  # metres moved so far
         b.link(view, gnode.inputs["Direction"])
-        b.link(sun.outputs[0], gnode.inputs["Sun Direction"])
-        b.link(sun_col.outputs[0], gnode.inputs["Sun Colour"])
+        b.link(sun, gnode.inputs["Sun Direction"])
+        b.link(sun_col, gnode.inputs["Sun Colour"])
         b.link(amb.outputs[0], gnode.inputs["Ambient Colour"])
         b.link(wind.outputs[0], gnode.inputs["Wind Offset"])
         b.link(evo.outputs[0], gnode.inputs["Evolution"])
@@ -316,23 +332,15 @@ def build_clouds(world: "bpy.types.World", layers: tuple[CloudLayer, ...], quali
     b.link(current, bg.inputs["Color"])
 
 
-def update_clouds_time(world: "bpy.types.World", simulated_seconds: float, sun_direction: tuple[float, float, float]) -> None:
-    """Per-frame update: wind offsets (metres moved so far), evolution, sun direction, sun colour. Values only (the shaded colour follows the sky node)."""
-    nodes = world.node_tree.nodes
-    z = sun_direction[2]
-    elevation = math.degrees(math.asin(min(max(z, -1.0), 1.0)))
-    sun = nodes[owned_name("Cloud Sun Direction")]
-    for axis, value in zip("XYZ", sun_direction, strict=True):
-        set_value(sun.inputs[axis], value)
-    light = sun_light(elevation, 0.0)
+def clouds_runtime(simulated_seconds: float, sun_direction: Vec3) -> dict[str, float | tuple]:
+    """The clouds' runtime values for a moment (pure: no node or scene is touched; ``runtime.write_runtime`` stores them).
+
+    ``cloud_clock_s`` is the wind and evolution clock in seconds; ``cloud_sun_rgb`` the sunlit cloud colour (linear,
+    in the sky's radiance scale): the beam (W/m2 / 1000, capped at 1.2) times ``SUN_GAIN`` times the sun's colour at
+    its elevation, from the unit ``sun_direction`` (world axes). The shaded colour follows the sky itself.
+    """
+    elevation_deg = math.degrees(math.asin(min(max(sun_direction[2], -1.0), 1.0)))
+    light = sun_light(elevation_deg, 0.0)
     beam = min(light.irradiance_w_m2 / 1000.0, 1.2) * SUN_GAIN
     r, g, bl = light.rgb
-    set_value(nodes[owned_name("Cloud Sun Colour")].outputs[0], (r * beam, g * beam, bl * beam, 1.0))
-    idx = 0
-    while (node := nodes.get(owned_name(f"Cloud Layer {idx}"))) is not None:  # layer nodes are numbered from 0 with no gaps
-        to_x, to_y = _wind_to_vector(node["skyscape_wind_speed_ms"], node["skyscape_wind_from_deg"])
-        wind = nodes[owned_name(f"Cloud Layer {idx} Wind Offset")]
-        set_value(wind.inputs["X"], to_x * simulated_seconds)
-        set_value(wind.inputs["Y"], to_y * simulated_seconds)
-        set_value(nodes[owned_name(f"Cloud Layer {idx} Evolution")].outputs[0], simulated_seconds / EVOLUTION_SECONDS)
-        idx += 1
+    return {"cloud_clock_s": float(simulated_seconds), "cloud_sun_rgb": (r * beam, g * beam, bl * beam)}

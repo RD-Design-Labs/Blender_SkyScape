@@ -11,7 +11,7 @@ import bpy
 from mathutils import Vector
 
 from skyscape.astro.coords import horizontal_to_direction as hd
-from skyscape.sky.cloud_nodes import build_clouds, update_clouds_time
+from skyscape.sky.cloud_nodes import build_clouds, clouds_runtime
 from skyscape.sky.cloudmodel import CloudLayer, build_sky_state
 from skyscape.sky.lighting import sun_light
 from skyscape.sky.runtime import write_runtime
@@ -50,7 +50,7 @@ write_runtime(handle.user_scene, world_runtime(sun_dir, (0.0, 0.0, -1.0), IDENTI
 apply_sun_light(handle.sun, sun_light(52.0, 0.0), sun_dir, SunOverrides())
 for n in range(6):
     t = 15.0 * n
-    update_clouds_time(handle.world, t, sun_dir)
+    write_runtime(handle.user_scene, clouds_runtime(t, sun_dir))
     update_shadow_plane(handle, t, sun_dir)
     sc.render.filepath = os.path.abspath(f"scratch/renders/shadows_{n}.png")
     bpy.ops.render.render(write_still=True)

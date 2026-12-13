@@ -23,7 +23,7 @@ import bpy
 import gpu
 
 from skyscape.astro.coords import horizontal_to_direction as hd
-from skyscape.sky.cloud_nodes import build_clouds, update_clouds_time
+from skyscape.sky.cloud_nodes import build_clouds, clouds_runtime
 from skyscape.sky.cloudmodel import build_sky_state
 from skyscape.sky.runtime import write_runtime
 from skyscape.sky.scene_setup import create_sky
@@ -136,10 +136,11 @@ def breakdown() -> None:
                 handle.sun.rotation_mode = "QUATERNION"
                 handle.sun.rotation_quaternion = Vector(sun_dir).to_track_quat("Z", "Y")
             elif mode == "cloud":
-                update_clouds_time(handle.world, 5.0 * n, hd(235.0, 40.0))
+                write_runtime(handle.user_scene, clouds_runtime(5.0 * n, hd(235.0, 40.0)))
                 if "shadow" in parts:
                     update_shadow_plane(handle, 5.0 * n, hd(235.0, 40.0))
-            elif mode == "shadow":
+            elif mode == "shadow":  # the clock moves the shadow material; without cloud layers nothing else reads it
+                write_runtime(handle.user_scene, clouds_runtime(5.0 * n, hd(235.0, 40.0)))
                 update_shadow_plane(handle, 5.0 * n, hd(235.0, 40.0))
 
         ms = statistics.median(_time_steps(step))
@@ -179,10 +180,6 @@ def run(tier: str) -> list[float]:
     return _time_frames(handle, sun_dir)
 
 
-def _has_clouds(handle) -> bool:
-    return any(node.name.endswith("Cloud Sun Direction") for node in handle.world.node_tree.nodes)
-
-
 def _time_frames(handle, sun_dir) -> list[float]:
     sc = bpy.context.scene
     sc.render.engine = "BLENDER_EEVEE"
@@ -193,8 +190,7 @@ def _time_frames(handle, sun_dir) -> list[float]:
     for n in range(FRAMES + 3):
         t0 = time.perf_counter()
         if handle is not None:
-            if _has_clouds(handle):
-                update_clouds_time(handle.world, 5.0 * n, sun_dir)
+            write_runtime(handle.user_scene, clouds_runtime(5.0 * n, sun_dir))  # clouds and shadow read the clock
             update_shadow_plane(handle, 5.0 * n, sun_dir)
         redraw()
         if n >= 3:  # the first frames compile shaders
