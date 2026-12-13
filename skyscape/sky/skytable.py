@@ -8,10 +8,12 @@ where twilight changes fast. Inside a tile, ``u = azimuth from the sun / pi`` (0
 the sun's vertical plane) and ``v = 0.5 + 0.5 * sign(e) * sqrt(|e| / 90 deg)`` for view elevation ``e`` (rows crowd
 the horizon); texel centres sit at ``(j + 0.5) / size``. RGB holds ``ln(max(L, LOG_FLOOR))`` of the linear radiance
 at the node's scale in the working colour space of ``AtmosphereParams.xyz_to_rgb`` (part of the table key), A = 1.
+The lookup multiplies by A, so a blank table (all zero, as Blender regenerates an image whose pixels were not saved)
+reads black rather than ``exp(0) = 1``.
 
 Lookup (``lookup``, which the world shader reproduces node for node): clamp u and v half a texel inside the tile,
 bilinear in the tile (Blender's Linear image interpolation, Extend), blend the two tiles around the sun elevation
-linearly in log space, then exp. Log space keeps the blend between tiles a geometric mean, right for a sky whose
+linearly in log space, then exp, times A of the lower tile's nearest lower-left texel. Log space keeps the blend between tiles a geometric mean, right for a sky whose
 brightness changes by orders of magnitude between neighbouring twilight tiles.
 
 Below the lowest tile (sun under ``SUN_EL_MIN_DEG``) the lowest tile is faded by ``exp(rate * (e - SUN_EL_MIN_DEG))``
@@ -47,7 +49,7 @@ _X_MIN = -math.sqrt(-SUN_EL_MIN_DEG / 90.0)
 _X_MAX = math.sqrt(SUN_EL_MAX_DEG / 90.0)
 _DX = (_X_MAX - _X_MIN) / (_K - 1)
 _TILE_POS_MAX = _K - 1 - 1e-4  # keeps the blend's second tile (floor + 1) inside the table
-_TABLE_VERSION = 2  # bump when the layout or the model changes, so stored tables are rebuilt
+_TABLE_VERSION = 3  # bump when the layout, the model or the encoding changes, so stored tables are rebuilt (3: alpha)
 
 
 def tile_elevation_deg(i: int) -> float:
@@ -121,6 +123,16 @@ def _sample_tile(table: np.ndarray, i: np.ndarray, uc: np.ndarray, vc: np.ndarra
     return bottom * (1.0 - fy) + top * fy
 
 
+def _tap_alpha(table: np.ndarray, i: np.ndarray, uc: np.ndarray, vc: np.ndarray) -> np.ndarray:
+    """Alpha of the lower-left texel of the bilinear footprint in tile ``i`` (the shader's first tap), shape (n,)."""
+    height, width = table.shape[:2]
+    px = ((i % TILES_X) + uc) / TILES_X * width - 0.5
+    py = ((i // TILES_X) + vc) / TILES_Y * height - 0.5
+    x0 = np.clip(np.floor(px).astype(np.int64), 0, width - 1)
+    y0 = np.clip(np.floor(py).astype(np.int64), 0, height - 1)
+    return table[y0, x0, 3].astype(np.float64)
+
+
 def lookup(
     table: np.ndarray,
     sun_elevation_rad: float,
@@ -133,8 +145,8 @@ def lookup(
     ``view.shape + (3,)``.
 
     The reference implementation of the world shader's lookup: half-texel clamp inside the tiles, bilinear in each
-    tile, log-space blend of the two tiles around the sun elevation, the fade below the lowest tile, exp. Angles in
-    radians; any azimuth is folded into 0..pi like ``sky_radiance``. A sun above the table reads the top tile.
+    tile, log-space blend of the two tiles around the sun elevation, the fade below the lowest tile, exp, times the
+    table's alpha (black for a blank table). Angles in radians; any azimuth is folded into 0..pi like ``sky_radiance``. A sun above the table reads the top tile.
     ``fade_per_deg`` is ``below_fade_per_deg`` of the table's atmosphere."""
     elev, az = np.broadcast_arrays(np.asarray(view_elevation_rad, float), np.asarray(azimuth_from_sun_rad, float))
     shape = elev.shape
@@ -152,7 +164,8 @@ def lookup(
     log0 = _sample_tile(table, np.full(n, i0), uc, vc)
     log1 = _sample_tile(table, np.full(n, i1), uc, vc)
     below = fade_per_deg * min(math.degrees(float(sun_elevation_rad)) - SUN_EL_MIN_DEG, 0.0)
-    return np.exp(log0 * (1.0 - frac) + log1 * frac + below).reshape(*shape, 3)
+    alpha = _tap_alpha(table, np.full(n, i0), uc, vc)[:, None]  # 1 when filled, 0 in a blank table
+    return (np.exp(log0 * (1.0 - frac) + log1 * frac + below) * alpha).reshape(*shape, 3)
 
 
 def table_key(params: AtmosphereParams) -> str:

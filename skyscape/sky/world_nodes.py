@@ -192,10 +192,16 @@ def table_image(params: AtmosphereParams) -> "bpy.types.Image":
     else:
         if image is not None and image.get(OWNED_PROP):
             bpy.data.images.remove(image)
-        image = bpy.data.images.new(name, width, height, alpha=False, float_buffer=True, is_data=True)
+        image = bpy.data.images.new(name, width, height, alpha=True, float_buffer=True, is_data=True)
         image[OWNED_PROP] = True
     image[TABLE_KEY_PROP] = key
-    image.colorspace_settings.name = "Non-Color"  # before the pixels: changing it afterwards regenerates the image
+    # Before the pixels (changing these afterwards regenerates the image). A blank table (reopened without SkyScape,
+    # or back from an undo step) regenerates in the generated colour, alpha 0, and the lookup multiplies by alpha:
+    # it draws black, not the radiance exp(0) = 1 of a zero log. Filled texels have alpha 1. Channel packed: the colour
+    # is never premultiplied or divided by the alpha.
+    image.colorspace_settings.name = "Non-Color"
+    image.alpha_mode = "CHANNEL_PACKED"
+    image.generated_color = (0.0, 0.0, 0.0, 0.0)
     table = build_table(params)
     flat = np.ascontiguousarray(table, dtype=np.float32).ravel()
     image.pixels.foreach_set(flat)
@@ -226,7 +232,7 @@ def _lookup_group(image: "bpy.types.Image", key: str, fade_per_deg: float) -> "b
 def _build_lookup(b: NodeBuilder, image: "bpy.types.Image", fade_per_deg: float) -> None:
     """The nodes of ``skytable.lookup``: half-texel clamp in the tile, bilinear from four Closest + Extend texel reads
     per tile (no mipmaps in EEVEE), log-space blend of the two tiles around the sun elevation, the fade below the
-    lowest tile, exp."""
+    lowest tile, exp, times the alpha of the first tap (black for a blank table)."""
     k = TILES_X * TILES_Y
     x_min = -math.sqrt(-SUN_EL_MIN_DEG / 90.0)
     dx = (math.sqrt(SUN_EL_MAX_DEG / 90.0) - x_min) / (k - 1)
@@ -337,7 +343,10 @@ def _build_lookup(b: NodeBuilder, image: "bpy.types.Image", fade_per_deg: float)
         faded = b.math(f"Faded {channel}", "ADD", logs.outputs[axis], fade.outputs[0], col=13)
         e = b.math(f"Exp {channel}", "EXPONENT", faded.outputs[0], col=13)
         b.link(e.outputs[0], rgb.inputs[channel])
-    b.link(rgb.outputs[0], go.inputs["Colour"])
+    # times the alpha of one tap: 1 in a filled table (no change), 0 in a blank one (black instead of a flat white sky)
+    alpha = b.tree.nodes[owned_name("Tile A Texture")].outputs["Alpha"]
+    filled = b.vmath("Table Filled", "SCALE", rgb.outputs[0], col=14, scale=alpha)
+    b.link(filled.outputs[0], go.inputs["Colour"])
 
 
 def _used_by_worlds() -> set[str]:

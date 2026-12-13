@@ -21,6 +21,17 @@ Download the extension zip (or build it, see below), then in Blender: Edit > Pre
 
 SkyScape outputs physical light and does no exposure: set your camera or view exposure yourself.
 
+## Sharing files and render farms
+The sky is computed by SkyScape when a file opens; the computed sky is not stored in the .blend. **Whoever opens or renders the
+file (a collaborator, a render farm) needs SkyScape installed and enabled**, or the sky renders black and does not follow the
+timeline. The same goes for a SkyScape scene appended or linked from another file: press
+**Update Sky** once after bringing it in.
+
+## Changing the working colour space
+Blender refuses to change a file's working colour space (Render Properties > Color Management) while the file has a SkyScape sky:
+SkyScape's computed images count as modified images, and saving the file does not change that. To switch: **Remove Sky**, change
+the working space, then **Create Sky** again (your settings are kept); the new sky is computed in the new working space.
+
 ## Build from source
 ```
 blender --command extension build --source-dir skyscape --output-dir dist

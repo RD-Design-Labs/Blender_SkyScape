@@ -555,3 +555,32 @@ def test_probe_refresh_runs_before_the_shadow_plane(ui_scene, monkeypatch):
     with pytest.raises(RuntimeError):
         driver.update_sky_time(handle, ui_scene.skyscape)
     assert order == ["note_sun", "plane"]
+
+
+def test_file_opened_without_skyscape_renders_a_black_sky_not_a_white_one():
+    """Final review I3: the table image is generated, so its pixels are not saved. Opened without SkyScape (a render
+    farm, a collaborator) nothing refills it; it comes back blank. A blank table now draws black (obviously broken)
+    instead of a flat white sky of radiance 1 (plausible-looking, and lighting the scene)."""
+    skyscape.register()
+    try:
+        scene = bpy.context.scene
+        scene.skyscape.hour12, scene.skyscape.meridiem = 12, "PM"
+        scene.skyscape.condition = 0.0  # clear: clouds are lit by runtime values, not the table, and would hide the sky
+        bpy.ops.skyscape.create_sky()
+        before = _zenith_luminance(scene)
+        path = os.path.join(tempfile.mkdtemp(prefix="skyscape_no_addon_"), "no_addon.blend")
+        bpy.ops.wm.save_as_mainfile(filepath=path, copy=True)
+        skyscape.unregister()
+        bpy.ops.wm.open_mainfile(filepath=path)
+        scene = bpy.context.scene
+        table = next(i for i in bpy.data.images if i.name.startswith("SkyScape Sky Table "))
+        assert table.pixels[world_nodes._PROBE_INDEX] == 0.0  # really blank: nothing refilled it
+        after = _zenith_luminance(scene)
+        print(f"noon zenith with SkyScape {before:.4f}, reopened without it {after:.6f}")
+        assert before > 0.05, (before, after)
+        assert after < 1e-3, (before, after)
+    finally:
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        if not hasattr(bpy.types.Scene, "skyscape"):
+            skyscape.register()
+        skyscape.unregister()

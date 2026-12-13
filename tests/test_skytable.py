@@ -177,3 +177,12 @@ def test_table_key_is_stable_and_rounded():
     keys = {skytable.table_key(p) for p in others}
     assert skytable.table_key(a) not in keys and len(keys) == len(others)
     assert skytable.table_key(a).isalnum() and len(skytable.table_key(a)) <= 16
+
+
+def test_a_blank_table_reads_black():
+    """Final review I3: Blender regenerates a table whose pixels were not saved as all zeros (alpha 0). A zero log would
+    read exp(0) = 1, a flat white sky; the lookup multiplies by alpha, so it reads black, day or night."""
+    table = np.zeros((skytable.TILES_Y * skytable.TILE_H, skytable.TILES_X * skytable.TILE_W, 4), np.float32)
+    el, az = _random_upper_directions(50, 3)
+    for sun_deg in (60.0, 2.0, -20.0):
+        assert np.all(skytable.lookup(table, math.radians(sun_deg), el, az, fade_per_deg=0.3) == 0.0)
