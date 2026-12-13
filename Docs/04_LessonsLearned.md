@@ -316,3 +316,20 @@ A test of the scene tag must take all of those out (`test_animation_render_follo
 stays green. (3) A test camera's default `clip_end` (100 m) hides a ground seen from hundreds of metres up: the render shows only the
 world, and shadow checks read "no shadow". Set `clip_end` for altitude shots.
 
+
+## [shadow-plane] [test] A shadow-alignment check must use a point sun: the penumbra shifts with the occluder distance (2026-12-13)
+Met in own-sky-table Task 5 (`test_shadow_still_lines_up_with_clouds_at_low_sun`). With the lamp's real angular size the alignment
+check failed (offset 0.47 against a spread of 2.09) on the old code and the new code alike: the shadow plane at 1500 m stands in
+for cloud at about 3000 m with one fixed shift along the central sun direction, so its penumbra is narrower and its soft edge sits
+differently than a real cloud's would. That is design behaviour, not a bug. Set `sun.data.angle = 0` in a test that checks the
+shadow's **position**; check softness separately, by eye.
+
+## [color] [nishita] A .blend can work in ACEScg: the Sky node follows the working space, a precomputed table does not (2026-12-13)
+Met in own-sky-table Task 7. Blender 5.x stores a **working colour space per file** (`bpy.data.colorspace.working_space`); the
+owner's test scene `Tester_001.blend` uses **ACEScg** (view ACES 2.0 sRGB). Cycles builds the Sky Texture's XYZ-to-RGB matrix for the
+file's working space, so the live Nishita node is right in any file. The sky table holds **linear Rec.709** values (the port uses the
+Rec.709 matrix), and an image read as Non-Color is taken as working-space numbers unchanged: in an ACEScg file the sky comes out with
+green right and red/blue wrong. Measured with a bare node in that file (aerosol 1): sun -7.4 deg, view 40 deg up, model/node red 0.19,
+blue 1.12; sun 3 deg, view 5 deg up, red 1.25, blue 0.72. The reference tests did not catch it because they render in a fresh file
+(Linear Rec.709). Any precomputed colour (table, lamp colour) must be converted to the file's working space, and a test needs one
+render in a non-default working space.

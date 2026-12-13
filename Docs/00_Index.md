@@ -10,7 +10,7 @@
 |------|------------|
 | `superpowers/specs/2026-12-11-skyscape-design.md` | Approved v1 design: goals, non-goals, anti-goals, decisions |
 | `superpowers/plans/2026-12-11-skyscape-implementation.md` | Task-by-task implementation plan |
-| `superpowers/plans/2026-12-12-own-sky-table.md` | Own sky table rewrite (Nishita port, attribute-driven time): awaiting the owner's review |
+| `superpowers/plans/2026-12-12-own-sky-table.md` | Own sky table rewrite (Nishita port, attribute-driven time): Tasks 1-7 done on `feature/own-sky-table`, awaiting the owner's review of the sheets in `renders/own-sky-table/` and the numbers in `05_Testing.md` |
 | `05_Testing.md` | How to run the tests, why the flags matter, and visual-check records (renders in `renders/task15/`) |
 | `04_LessonsLearned.md` | Tagged Blender surprises. grep by symptom or `[tag]` |
 | `Ideas/`, `ToDo/`, `Done/` | Idea conveyor (see the `idea` skill) |
@@ -33,8 +33,9 @@ skyscape/                 the extension (zip root for Blender Extensions)
                           online.py (optional Open-Meteo lookup, OnlineError), coords_text.py (paste parser)
   sky/                    scene_setup.py (bpy: create_sky, remove_sky, find_owned; tag-based ownership), lighting.py (air mass, spectral-band sun irradiance, CCT, kelvin_to_rgb, softness, diffuse share), pure Python
                           world_nodes.py (bpy: build_world, world_runtime, table_image, atmosphere_params: sky table lookup group per atmosphere, camera-only sun disc, + night mix; per-frame values from runtime attributes), night_nodes.py (bpy: star map bake, Milky Way, moon, planets),
-                          cloud_nodes.py (bpy: build_clouds, update_clouds_time; shared density group + a group per cloud kind),
-                          sun_light.py (bpy: apply_sun_light, SunOverrides, SUN_ENERGY_PER_W_M2 calibration), shadow_plane.py (bpy: build/update the cloud-shadow plane)
+                          cloud_nodes.py (bpy: build_clouds, clouds_runtime; shared density group + a group per cloud kind; cloud clock and colours from runtime attributes),
+                          sun_light.py (bpy: apply_sun_light, SunOverrides, SUN_ENERGY_PER_W_M2 calibration), shadow_plane.py (bpy: build/update the cloud-shadow plane; its material reads the runtime cloud clock)
+                          runtime.py (bpy: per-frame values as raw custom properties scene["skyscape_rt_<field>"]: FIELDS, write_runtime (only changed values), clear_runtime, runtime_socket = a View Layer Attribute node; moving through time edits no node)
                           probe_refresh.py (throttled world light-probe refresh: should_refresh pure, note_sun with one bpy.app.timers callback per world)
                           night_math.py (night factor, star brightness and colour, pure), nodebuilder.py (tagged node helper)
                           driver.py (bpy: settings to sky: moment_utc, compute_frame, update_sky_time, build_sky, events, timelapse_spec, readouts)
@@ -50,7 +51,7 @@ skyscape/                 the extension (zip root for Blender Extensions)
 tests/                    one test file per skyscape/ module, flat
 scripts/make_astro_reference.py  dev-only reference generator (PyEphem) for tests/data/*.json
 scripts/bundle_zoneinfo.py        dev-only: copies tzdata zone files into skyscape/data/zoneinfo/
-scripts/benchmark_viewport.py  dev-only: viewport frame time per quality tier, `breakdown` (per component) and `timelapse-<tier>` (real frame handler) modes (GUI Blender, copy of a scene); render_tier_compare.py renders the tiers side by side
+scripts/benchmark_viewport.py  dev-only: sky table build time (TABLE lines), viewport frame time per quality tier, `breakdown` (per component) and `timelapse-<tier>` (real frame handler) modes (GUI Blender, copy of a scene); render_tier_compare.py renders the tiers side by side
 scripts/make_sky_reference.py   dev-only: Cycles renders of a bare Nishita node -> tests/data/nishita_reference.json (background Blender)
 scripts/spike_own_sky/          dev-only spike: Nishita baked into a sky table read with an attribute-driven sun (look, viewport cost, render behaviour); see Docs/Ideas/own-sky-table.md
 scripts/make_validation_reference.py  dev-only: fresh PyEphem + USNO reference for tests/data/validation_reference.json

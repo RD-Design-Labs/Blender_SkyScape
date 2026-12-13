@@ -47,6 +47,15 @@ In priority order, from the user:
 
 ### 5.1 Approach (chosen: A, shader-driven sky)
 - **A (chosen):** World shader draws atmosphere and all cloud layers procedurally (layered, domain-warped, time-evolving noise fields). Lit-cloud form comes from sampling the density field toward the sun (cheap self-shadow, silver edges, dark undersides), not volumes. Sun light driven from Python. A hidden plane at cloud altitude uses the same density fields to cast moving shadows. Same code path for EEVEE and Cycles.
+  - *Note 2026-12-13 (own-sky-table plan, `Docs/superpowers/plans/2026-12-12-own-sky-table.md`; pending the owner's review):*
+    the atmosphere is no longer a live Nishita node. It is read from a precomputed **sky table** (one float image, 8x8 tiles
+    of ln-radiance per sun elevation) built by a numpy port of Blender's Nishita model (`skyscape/sky/skymodel.py`,
+    `skytable.py`; single scattering on Draft, multiple scattering on Standard and High), once per atmosphere. **Time flows
+    through attributes:** every per-frame value (sun direction, night, moon, planets, star rotation, cloud clock, colours) is a
+    raw custom property `scene["skyscape_rt_*"]` read by View Layer Attribute nodes (`runtime.py`), so moving through time
+    never edits the world or the shadow material. The viewport light probe is refreshed on a throttle (`probe_refresh.py`);
+    renders tag the scene each frame (`handlers.py`) and are exact. Still approach A: same shader-driven sky, same code path
+    for EEVEE and Cycles.
 - **B (rejected):** Geometry Nodes instanced clouds/volumes. Real depth, but too heavy for the realtime goal and the integrated-GPU laptop, and more breakage risk.
 - **C (rejected):** Baked cloud flipbooks. Fast, but cannot respond to seed, wind, time of day or sky condition, which defeats timelapse.
 

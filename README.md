@@ -49,6 +49,12 @@ Everything below ships inside the add-on (about 0.5 MB of data); nothing is down
   `skyscape/data/zoneinfo/`.
 - **Online city lookup (optional, off unless you press the button):** [Open-Meteo geocoding API](https://open-meteo.com/en/docs/geocoding-api)
   (data from GeoNames, CC BY 4.0). Only the text you typed is sent.
+- **Sky model:** `skyscape/sky/skymodel.py` is a numpy port of Blender's Nishita sky (Blender 5.1, `blender-v5.1-release`, read on
+  projects.blender.org): `intern/sky/source/sky_single_scattering.cpp` (Apache-2.0; the 2020 "Nishita improved" model),
+  `intern/sky/source/sky_multiple_scattering.cpp` (MIT, Fernando García Liñán, 2022), `intern/sky/source/sky_math.h`, and the
+  Cycles parts that read the sky (`intern/cycles/kernel/svm/sky.h`, `intern/cycles/scene/shader_nodes.cpp`, `scene/image_sky.cpp`,
+  `util/colorspace.cpp`; Apache-2.0). Credit: the Blender Foundation and contributors. Both licences are compatible with SkyScape's
+  GPL-3.0-or-later; the module docstring lists exactly what was ported.
 - **Astronomy:** the algorithms are from Jean Meeus, *Astronomical Algorithms*; tests are checked against PyEphem and the US Naval Observatory (dev only, not shipped).
 
 ## Development
