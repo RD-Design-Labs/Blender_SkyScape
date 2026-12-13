@@ -2,13 +2,16 @@
 
 Node tree (every node tagged ``skyscape_owned``, named ``SkyScape <Name>``)::
 
-    Texture Coordinate -> Atmosphere (Nishita, sun disc, camera rays) / Atmosphere Lighting (no disc, other rays) -> Sky Rays -> Night Mix (ADD, factor Night Factor) -> Moon Add -> Background -> Output
+    Texture Coordinate -> Atmosphere (Nishita, sun disc) -> Sky No Disc (disc masked by Sun Disc Mask) -> Sky Rays (camera rays: Atmosphere, others: Sky No Disc)
+                          -> Night Mix (ADD, factor Night Factor) -> Moon Add -> Background -> Output
                           Texture Coordinate -> Celestial X/Y/Z -> Celestial Vector -> Stars, Milky Way, planets -> Night Colour -/
                           Texture Coordinate -> Moon (disc shaded by Sun Direction and Moon Direction) -/
 
 ``build_world`` rebuilds the owned nodes only; ``update_world_time`` changes input values only (Nishita sun angles,
 Night Factor, the Sun/Moon/planet direction vectors and the nine rotation numbers), never nodes or links.
 All directions are unit vectors in Blender world axes. The sun disc is seen by camera rays only: the Sun light object lights the scene.
+There is one Nishita node: Blender recomputes each Nishita node's sky texture on every world update (any value, every frame of a
+timelapse), so other rays get the same node with the disc masked out by angle instead of a second, disc-less node.
 """
 
 import math
@@ -43,6 +46,8 @@ def _sun_rotation_rad(direction: Vec3) -> float:
     frame, while the mapping rotation is a uniform. The two render pixel-identically in EEVEE and Cycles."""
     return math.atan2(direction[0], direction[1])
 
+
+DISC_MASK_SCALE = 1.5  # mask radius over disc radius, for rays other than the camera's
 
 # EEVEE bakes the world shader into a light probe on every change; its resolution is the cost of animating the sky.
 PROBE_RESOLUTION: dict[str, str] = {"draft": "128", "standard": "256", "high": "512"}
@@ -83,16 +88,25 @@ def build_world(world: "bpy.types.World", state: SkyState, quality: Quality, alt
             ozone_density=1.0,
         )
 
-    # The Sun light object lights the scene, so rays other than the camera's see a sky without the sun disc.
     sky_view = nishita("Atmosphere", True)
-    sky_light = nishita("Atmosphere Lighting", False)
+    night_colour, moon_colour = build_night(b, direction, quality)
+
+    # The Sun light object lights the scene, so rays other than the camera's see the sky without the sun disc: a mask
+    # by angle from the sun, half again as wide as the disc, so its limb never leaks into lighting or cloud ambient.
+    mask_cos = math.cos(DISC_MASK_SCALE * 0.5 * sky_view.sun_size)
+    sun_dir = _n(world, "Sun Direction").outputs[0]
+    to_sun = b.vmath("Sun Alignment", "DOT_PRODUCT", direction, sun_dir, col=1)
+    in_disc = b.math("Sun Disc Mask", "GREATER_THAN", to_sun.outputs["Value"], mask_cos, col=2)
+    no_disc = b.add("ShaderNodeMix", "Sky No Disc", 2, data_type="RGBA", blend_type="MIX")
+    b.link(in_disc.outputs[0], no_disc.inputs["Factor"])
+    b.link(sky_view.outputs["Color"], no_disc.inputs[6])
+    no_disc.inputs[7].default_value = (0.0, 0.0, 0.0, 1.0)
     path = b.add("ShaderNodeLightPath", "Ray Type", 1)
-    sky = b.add("ShaderNodeMix", "Sky Rays", 2, data_type="RGBA", blend_type="MIX")
+    sky = b.add("ShaderNodeMix", "Sky Rays", 3, data_type="RGBA", blend_type="MIX")
     b.link(path.outputs["Is Camera Ray"], sky.inputs["Factor"])
-    b.link(sky_light.outputs["Color"], sky.inputs[6])
+    b.link(no_disc.outputs[2], sky.inputs[6])
     b.link(sky_view.outputs["Color"], sky.inputs[7])
 
-    night_colour, moon_colour = build_night(b, direction, quality)
     factor = b.add("ShaderNodeValue", "Night Factor", 9)
     factor.outputs[0].default_value = 0.0
     mix = b.add("ShaderNodeMix", "Night Mix", 10, data_type="RGBA", blend_type="ADD")
@@ -129,15 +143,14 @@ def update_world_time(
     """
     z = sun_direction[2]
     elevation_rad, rotation_rad = math.asin(min(max(z, -1.0), 1.0)), _sun_rotation_rad(sun_direction)
-    for sky_name in ("Atmosphere", "Atmosphere Lighting"):
-        sky = _n(world, sky_name)
-        if abs(sky.sun_elevation - elevation_rad) > 1e-9:
-            sky.sun_elevation = elevation_rad
-        if sky.sun_rotation != 0.0:  # 0.1.0 wrote the azimuth here (a shader constant): move it to the mapping
-            sky.sun_rotation = 0.0
-        mapping = sky.texture_mapping
-        if abs(mapping.rotation[2] - rotation_rad) > 1e-9:
-            mapping.rotation[2] = rotation_rad
+    sky = _n(world, "Atmosphere")
+    if abs(sky.sun_elevation - elevation_rad) > 1e-9:
+        sky.sun_elevation = elevation_rad
+    if sky.sun_rotation != 0.0:  # 0.1.0 wrote the azimuth here (a shader constant): move it to the mapping
+        sky.sun_rotation = 0.0
+    mapping = sky.texture_mapping
+    if abs(mapping.rotation[2] - rotation_rad) > 1e-9:
+        mapping.rotation[2] = rotation_rad
     set_value(_n(world, "Night Factor").outputs[0], night_factor(sun_elevation_deg(z)))
     for name, vec in (("Sun Direction", sun_direction), ("Moon Direction", moon_direction)):
         node = _n(world, name)

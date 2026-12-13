@@ -281,7 +281,7 @@ def build_clouds(world: "bpy.types.World", layers: tuple[CloudLayer, ...], quali
     amb_tint = b.add("ShaderNodeRGB", "Cloud Ambient Colour", 0)
     amb_tint.outputs[0].default_value = (0.8, 0.85, 0.95, 1.0)
     # Shaded cloud takes the sky's own colour in that direction (so twilight glow and night darkness come for free).
-    amb = b.vmath("Cloud Ambient From Sky", "MULTIPLY", tree.nodes[owned_name("Atmosphere Lighting")].outputs["Color"], amb_tint.outputs[0], col=1)
+    amb = b.vmath("Cloud Ambient From Sky", "MULTIPLY", tree.nodes[owned_name("Sky No Disc")].outputs[2], amb_tint.outputs[0], col=1)
 
     current = base
     for idx in sorted(range(len(layers)), key=lambda k: -layers[k].base_altitude_m):  # highest first
