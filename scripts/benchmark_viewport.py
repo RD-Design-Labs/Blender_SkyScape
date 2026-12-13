@@ -10,7 +10,8 @@ the cost of a sky change (sun move, cloud clock, shadow plane), per component an
 Without --background it times real Rendered-viewport redraws of the first 3D view (the number that matters) and
 quits Blender when done. With --background it times a 1-sample EEVEE render instead, which includes a large fixed
 per-render cost on small GPUs (measured 1.6 s with no sky at all), so treat it as a regression check only.
-Each frame advances the cloud clock, then redraws. Prints GPU name, median and 95th-percentile ms per frame and fps.
+Each frame advances the cloud clock, then redraws. Prints GPU name, the sky table build time per tier (``TABLE`` lines,
+seconds), then median and 95th-percentile ms per frame and fps.
 """
 
 import contextlib
@@ -198,8 +199,28 @@ def _time_frames(handle, sun_dir) -> list[float]:
     return times
 
 
+def table_build_times() -> None:
+    """Time the sky table build inside Blender, per tier: ``build_table`` cold (first call for that atmosphere, so the
+    model's per-atmosphere caches are filled too), then ``table_image`` (a warm build plus the copy into the image).
+    Printed in seconds; a structure change (haze, altitude, quality) waits for this."""
+    from skyscape.sky import skytable
+    from skyscape.sky.world_nodes import table_image
+
+    state = build_sky_state(0.5, 5)
+    for tier in ("draft", "standard"):
+        params = atmosphere_params(state, tier, 0.0)
+        t0 = time.perf_counter()
+        skytable.build_table(params)
+        t1 = time.perf_counter()
+        image = table_image(params)
+        t2 = time.perf_counter()
+        bpy.data.images.remove(image)
+        print(f"TABLE {tier:8s} build_table cold {t1 - t0:6.2f} s  table_image warm {t2 - t1:6.2f} s  threads {skytable._workers()}")
+
+
 def main() -> None:
     print("GPU:", gpu_name(), "| Blender", bpy.app.version_string, "| frames", FRAMES)
+    table_build_times()
     if not bpy.app.background:
         win = bpy.context.window_manager.windows[0]
         area = next(a for a in win.screen.areas if a.type == "VIEW_3D")
