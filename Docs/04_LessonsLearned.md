@@ -182,8 +182,8 @@ takes about 1 minute per standard frame (7 noise-4D evaluations per layer).
 `remove_sky` now drops owned node groups and images once no owned world is left.
 
 ## [sun-light] Lamp scale, double lighting and the shadow plane (2026-12-11)
-Nishita's sun disc and a Sun lamp both light the scene: keep the disc for camera rays only (Light Path "Is Camera Ray" mixing a disc-less second sky node in for
-all other rays, `Atmosphere Lighting`). Measured: disc intensity 1 lights a white plane like a Sun lamp of strength about 132, so `SUN_ENERGY_PER_W_M2 = 0.132`.
+Nishita's sun disc and a Sun lamp both light the scene: keep the disc for camera rays only (Light Path "Is Camera Ray"; other rays get the same node with the
+disc masked out by angle, `Sky No Disc`. Until 2026-12-12 this was a second, disc-less sky node: see the one-node entry below for why it went). Measured: disc intensity 1 lights a white plane like a Sun lamp of strength about 132, so `SUN_ENERGY_PER_W_M2 = 0.132`.
 Cloud shadows: a plane with Mix(Transparent, Diffuse) whose alpha is the cloud density, ray visibility only `visible_shadow`. Probing traps: the camera default
 clip_end is 1 km (a plane at cloud height is clipped, so every "is it visible" probe reads black: set clip_end large); the default material has view-dependent
 specular, use a plain diffuse for ground in tests; test ground must be wider than the footprint (cloud features are about 1 km); `scene.view_layers[0].update()`
@@ -236,3 +236,21 @@ so unregister it to render a hand-set state. Unresolved: an **intermittent 70 s 
 with or without the shadow plane, frame 1 to 11, never in the synthetic benchmark). Same run conditions reproduced it four times in a row,
 then not at all; window focus was logged as background in the clean runs. Suspects: deferred shader optimization, GPU contention with
 another Blender, window occlusion. `scratch/probe8.py` reproduces it when it happens.
+
+## [performance] Every world update recomputes every Nishita node: one sky node, disc masked (2026-12-12)
+Measured on a real timelapse (`scratch/probe9.py`, frame_set then redraw, Standard, laptop): changing **only** the Nishita elevation, or **only**
+its texture-mapping rotation (a uniform), cost the same as the whole frame (~900 ms vs 355 ms with nothing written). Blender regenerates the
+GPU material on any world update and each Nishita node recomputes its sky texture then, whatever changed; earlier, removing the nodes made a
+world change cost 54 ms. So the second, disc-less lighting node cost a full recompute per frame. Now one node: rays other than the camera's
+get it through `Sky No Disc` (Sun Disc Mask: dot(view, sun) > cos(1.5 x disc radius) -> black). Timelapse frames 2-11: Standard 805 to ~640 ms,
+Draft 504 to 389 ms. Renders vs the two-node build: identical toward the sun; scene view max 11/255 on 0.5% of pixels, only in soft leaf
+shadows (EEVEE's world-sun extraction no longer sees the bright cone right around the sun). Consequence: routing per-frame values through
+Attribute nodes saves only Python (~15 ms) in a timelapse, because the sun moves the Nishita node every frame anyway; it pays off only when
+clouds move at a fixed time. Also measured: a bare frame change of the 1,516-object test scene costs 240 ms with no sky at all; turning the
+Sun lamp costs ~340 ms (Standard) with or without the shadow plane, and the plane's noise Detail (5 to 0) changes nothing, so cheaper
+shadow-plane noise is not a lever (the earlier "plane +200 ms, Detail 0 cuts 60%" was measured before the recompile fix).
+Test trap: with one node, the lamp-calibration test must switch the disc back off before measuring the lamp, or it measures disc + lamp
+(45.6 vs 21.9). Independent references: a bare Sun lamp of 132 lights a 0.8 grey ground at 45 degrees to 23.65, Blender's own lone Nishita
+disc adds 21.5 (`scratch/disc_ref.py`). Render trap: this test scene renders EEVEE frames black with alpha 0 when a fresh 40 km ground and a
+far clip are added in background mode (Cycles is fine); not investigated. The intermittent ~70 s stall recurred in about 1 in 5 GUI runs
+(frame 2 after the sky was built or its nodes changed), and never with `--log gpu.shader` or `--debug-gpu-shader-source` on: a timing race.

@@ -31,7 +31,7 @@ skyscape/                 the extension (zip root for Blender Extensions)
   geo/                    tz.py (bundled IANA zones, DST resolution, offset labels), cities.py (offline GeoNames search, nearest),
                           online.py (optional Open-Meteo lookup, OnlineError), coords_text.py (paste parser)
   sky/                    scene_setup.py (bpy: create_sky, remove_sky, find_owned; tag-based ownership), lighting.py (air mass, spectral-band sun irradiance, CCT, kelvin_to_rgb, softness, diffuse share), pure Python
-                          world_nodes.py (bpy: build_world, update_world_time: Nishita atmosphere + night mix), night_nodes.py (bpy: star map bake, Milky Way, moon, planets),
+                          world_nodes.py (bpy: build_world, update_world_time: one Nishita node, disc masked for non-camera rays, + night mix), night_nodes.py (bpy: star map bake, Milky Way, moon, planets),
                           cloud_nodes.py (bpy: build_clouds, update_clouds_time; shared density group + a group per cloud kind),
                           sun_light.py (bpy: apply_sun_light, SunOverrides, SUN_ENERGY_PER_W_M2 calibration), shadow_plane.py (bpy: build/update the cloud-shadow plane)
                           night_math.py (night factor, star brightness and colour, pure), nodebuilder.py (tagged node helper)
