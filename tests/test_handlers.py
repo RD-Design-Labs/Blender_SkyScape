@@ -19,6 +19,7 @@ from skyscape.astro.timeutil import julian_day  # isort: skip
 from skyscape.constants import OWNED_PROP  # isort: skip
 from skyscape.sky import driver  # isort: skip
 from skyscape.sky.night_nodes import forget_star_image  # isort: skip
+from skyscape.sky import world_nodes  # isort: skip
 from skyscape.sky.scene_setup import find_owned  # isort: skip
 
 pytestmark = pytest.mark.blender
@@ -143,11 +144,21 @@ def test_save_and_reload_round_trip(addon):
     pixels = np.empty(len(stars.pixels), np.float32)
     stars.pixels.foreach_get(pixels)
     assert pixels.max() > 0.5  # re-baked on load: a generated image would otherwise come back blank
+    table = next(i for i in bpy.data.images if i.name.startswith("SkyScape Sky Table "))
+    probe = table.pixels[world_nodes._PROBE_INDEX]  # refilled on load, not the blank reloaded buffer
+    assert probe != 0.0 and probe == pytest.approx(table["skyscape_table_probe"])
     scene.frame_set(3)
     scene.skyscape.hour12 = 9
     assert not np.allclose(_sun_direction(scene), before, atol=1e-3)  # property updates still reach the sky
     bpy.ops.skyscape.remove_sky()
     bpy.ops.wm.read_factory_settings(use_empty=True)
+
+
+def test_load_handler_forgets_filled_tables(addon):
+    """Review finding: a stale fill record could let a reloaded (blank) table image at a reused address pass as filled."""
+    world_nodes._filled["SkyScape Sky Table stale"] = 12345
+    handlers.load_post_handler()
+    assert "SkyScape Sky Table stale" not in world_nodes._filled
 
 
 def test_playback_of_100_frames_stays_inside_the_realtime_budget_in_python(ui_scene):

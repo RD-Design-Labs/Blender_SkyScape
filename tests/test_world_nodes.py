@@ -167,6 +167,60 @@ def test_unused_table_images_are_removed_on_rebuild_and_others_kept():
         bpy.data.images.remove(mine)
 
 
+def test_table_image_is_refilled_when_its_pixels_are_lost(monkeypatch):
+    """Review finding: the fill record keyed on ``as_pointer()`` alone returned a blank image that reused the address
+    of the filled one. Blank the pixels in place (same pointer, as after a reload into the freed slot): the next call
+    refills; an intact image is not rebuilt."""
+    from skyscape.sky import world_nodes
+
+    params = atmosphere_params(STATE, "draft", 0.0)
+    image = world_nodes.table_image(params)
+    stored = image["skyscape_table_probe"]
+    assert stored != 0.0 and image.pixels[world_nodes._PROBE_INDEX] == pytest.approx(stored)
+    builds = []
+    real = world_nodes.build_table
+    monkeypatch.setattr(world_nodes, "build_table", lambda p: builds.append(p) or real(p))
+    assert world_nodes.table_image(params) == image and builds == []  # intact: reused
+    image.pixels.foreach_set(np.zeros(len(image.pixels), dtype=np.float32))
+    pointer = image.as_pointer()
+    again = world_nodes.table_image(params)
+    assert again.as_pointer() == pointer and len(builds) == 1
+    assert again.pixels[world_nodes._PROBE_INDEX] == pytest.approx(stored)
+
+
+def test_eevee_zenith_has_no_dark_spot(world):
+    """EEVEE's Linear image filter mipmaps; at the zenith the azimuth (the in-tile u) jumps between neighbouring pixels,
+    so a Linear table read fell to a coarse mip mixing other tiles: a dark spot straight up. The group reads texels with
+    Closest and does the bilinear itself. Checked pixel by pixel against Cycles (which never mipmaps), sky only."""
+    build_world(world, STATE, "draft")
+    values = {**_values(_dir(0.0, 20.0)), "night_factor": 0.0, "sun_disc_rgb": (0.0, 0.0, 0.0)}
+    scene = bpy.data.scenes.new("zenith test")
+    scene.world = world
+    write_runtime(scene, values)
+    scene.eevee.taa_render_samples = 1
+    scene.render.filter_size = 0.0
+    scene.cycles.samples = 1
+    scene.cycles.device = "CPU"
+    scene.cycles.use_denoising = False
+    scene.cycles.filter_width = 0.01
+    cam_data = bpy.data.cameras.new("zenith cam")
+    cam_data.angle = math.radians(20.0)
+    cam = bpy.data.objects.new("zenith cam", cam_data)
+    scene.collection.objects.link(cam)
+    scene.camera = cam
+    cam.rotation_euler = (math.pi, 0.0, 0.0)  # a camera looks down its -Z: turned over, it looks straight up
+    lum = {}
+    try:
+        for engine in ("CYCLES", "BLENDER_EEVEE"):
+            scene.render.engine = engine
+            px, size = _render_mean(scene, size=32)
+            lum[engine] = px.reshape(size, size, 4)[:, :, :3].sum(axis=2)
+    finally:
+        _remove_scene(scene)
+    ratio = lum["BLENDER_EEVEE"] / lum["CYCLES"]
+    assert np.abs(ratio - 1.0).max() < 0.02, (float(ratio.min()), float(ratio.max()))
+
+
 def test_night_layer_fades_with_sun_elevation(world):
     build_world(world, STATE, "standard")
     link = _node(world, "Night Mix").inputs["Factor"].links[0]

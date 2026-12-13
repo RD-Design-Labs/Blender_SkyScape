@@ -56,7 +56,26 @@ TABLE_PREFIX = owned_name("Sky Table ")
 LOOKUP_PREFIX = owned_name("Sky Table Lookup ")
 MAX_ALTITUDE_M = 60000.0  # the Nishita node's altitude range
 
+TABLE_PROBE_PROP = "skyscape_table_probe"  # the stored value of one texel, to tell a filled table from a blank one
+# index of the probe in image.pixels: red of the top-left texel of the top-right tile (sun 90 degrees, view at the zenith)
+_PROBE_INDEX = ((TILES_Y * TILE_H - 1) * TILES_X * TILE_W + (TILES_X - 1) * TILE_W) * 4
+
 _filled: dict[str, int] = {}  # table image name -> as_pointer() of the image whose pixels this session filled
+
+
+def forget_tables() -> None:
+    """Forget which table images this session filled (call after a file load: reloaded images come back blank)."""
+    _filled.clear()
+
+
+def _table_pixels_present(image: "bpy.types.Image") -> bool:
+    """True when the image holds the pixels it was filled with: its probe texel equals the stored probe value. A
+    generated image reloaded from a file is blank (or the generated colour) there. Reads the pixel buffer once, so it
+    is for builds only, never the per-frame path."""
+    stored = image.get(TABLE_PROBE_PROP)
+    if stored is None:
+        return False
+    return abs(float(image.pixels[_PROBE_INDEX]) - float(stored)) <= 1e-6 * max(1.0, abs(float(stored)))
 
 
 def atmosphere_params(state: SkyState, quality: Quality, altitude_m: float) -> AtmosphereParams:
@@ -79,7 +98,8 @@ def table_image(params: AtmosphereParams) -> "bpy.types.Image":
     width, height = TILES_X * TILE_W, TILES_Y * TILE_H
     image = bpy.data.images.get(name)
     if image is not None and image.get(OWNED_PROP) and tuple(image.size) == (width, height):
-        if _filled.get(name) == image.as_pointer():
+        # the pointer alone is not proof: a reloaded image can land at the freed address of the one we filled
+        if _filled.get(name) == image.as_pointer() and _table_pixels_present(image):
             return image
     else:
         if image is not None and image.get(OWNED_PROP):
@@ -89,8 +109,10 @@ def table_image(params: AtmosphereParams) -> "bpy.types.Image":
     image[TABLE_KEY_PROP] = key
     image.colorspace_settings.name = "Non-Color"  # before the pixels: changing it afterwards regenerates the image
     table = build_table(params)
-    image.pixels.foreach_set(np.ascontiguousarray(table, dtype=np.float32).ravel())
+    flat = np.ascontiguousarray(table, dtype=np.float32).ravel()
+    image.pixels.foreach_set(flat)
     image.update()
+    image[TABLE_PROBE_PROP] = float(flat[_PROBE_INDEX])
     _filled[name] = image.as_pointer()
     return image
 
@@ -113,8 +135,8 @@ def _lookup_group(image: "bpy.types.Image", key: str) -> "bpy.types.ShaderNodeTr
 
 
 def _build_lookup(b: NodeBuilder, image: "bpy.types.Image") -> None:
-    """The nodes of ``skytable.lookup``: half-texel clamp in the tile, Linear + Extend image reads (Blender's bilinear),
-    log-space blend of the two tiles around the sun elevation, exp."""
+    """The nodes of ``skytable.lookup``: half-texel clamp in the tile, bilinear from four Closest + Extend texel reads
+    per tile (no mipmaps in EEVEE), log-space blend of the two tiles around the sun elevation, exp."""
     k = TILES_X * TILES_Y
     x_min = -math.sqrt(-SUN_EL_MIN_DEG / 90.0)
     dx = (math.sqrt(SUN_EL_MAX_DEG / 90.0) - x_min) / (k - 1)
@@ -162,19 +184,53 @@ def _build_lookup(b: NodeBuilder, image: "bpy.types.Image") -> None:
     frac = b.math("Tile Blend", "SUBTRACT", tf.outputs[0], i0.outputs[0], col=9)
     i1 = b.math("Tile B", "MINIMUM", b.math("Tile Next", "ADD", i0.outputs[0], 1.0, col=9).outputs[0], k - 1, col=10)
 
+    # Bilinear by hand from four Closest reads at texel centres: Blender's Linear filter in EEVEE also mipmaps, and the
+    # in-tile coordinates jump (the azimuth at the zenith, the fold at the sun's vertical), so EEVEE picked coarse mips
+    # that mix neighbouring tiles (a dark spot at the zenith). Closest at exact texel centres reads one texel, no mips,
+    # in both engines. Texel coordinates inside a tile: px = uc * TILE_W - 0.5, x0 = floor(px), fx = px - x0 (same for y).
+    def texel_axis(label: str, coord, size: int, col: int):
+        px = b.math(f"{label} Pixel", "MULTIPLY_ADD", coord, float(size), col=col)
+        px.inputs[2].default_value = -0.5
+        p0 = b.math(f"{label} Pixel Floor", "FLOOR", px.outputs[0], col=col)
+        frac_ = b.math(f"{label} Pixel Frac", "SUBTRACT", px.outputs[0], p0.outputs[0], col=col)
+        return p0.outputs[0], frac_.outputs[0]
+
+    x0_local, fx = texel_axis("U", uc.outputs[0], TILE_W, 8)
+    y0_local, fy = texel_axis("V", vc.outputs[0], TILE_H, 8)
+    width, height = float(TILES_X * TILE_W), float(TILES_Y * TILE_H)
+
+    def lerp(name: str, factor, a_, b_, col: int):
+        node = b.add("ShaderNodeMix", name, col, data_type="VECTOR", clamp_factor=True)
+        b.link(factor, node.inputs[0])
+        b.link(a_, node.inputs[4])
+        b.link(b_, node.inputs[5])
+        return node.outputs[1]
+
     def sample(label: str, index):
+        """Bilinear read of tile ``index`` at (uc, vc), like ``skytable._sample_tile``: log radiance, a vector."""
         tile_col = b.math(f"{label} Column", "FLOORED_MODULO", index, float(TILES_X), col=10)
         tile_row = b.math(f"{label} Row", "FLOOR", b.math(f"{label} Row Raw", "DIVIDE", index, float(TILES_X), col=10).outputs[0], col=10)
-        u = b.math(f"{label} U", "DIVIDE", b.math(f"{label} U Sum", "ADD", tile_col.outputs[0], uc.outputs[0], col=11).outputs[0], float(TILES_X), col=11)
-        v = b.math(f"{label} V", "DIVIDE", b.math(f"{label} V Sum", "ADD", tile_row.outputs[0], vc.outputs[0], col=11).outputs[0], float(TILES_Y), col=11)
-        uv = b.add("ShaderNodeCombineXYZ", f"{label} UV", 12)
-        b.link(u.outputs[0], uv.inputs["X"])
-        b.link(v.outputs[0], uv.inputs["Y"])
-        tex = b.add("ShaderNodeTexImage", f"{label} Texture", 12, image=image, interpolation="Linear", extension="EXTEND")
-        b.link(uv.outputs[0], tex.inputs["Vector"])
-        return tex.outputs["Color"]
+        x0 = b.math(f"{label} X0", "MULTIPLY_ADD", tile_col.outputs[0], float(TILE_W), col=11)
+        b.link(x0_local, x0.inputs[2])
+        y0 = b.math(f"{label} Y0", "MULTIPLY_ADD", tile_row.outputs[0], float(TILE_H), col=11)
+        b.link(y0_local, y0.inputs[2])
+        taps = {}
+        for dx in (0, 1):
+            u = b.math(f"{label} U{dx}", "DIVIDE", b.math(f"{label} X{dx} Centre", "ADD", x0.outputs[0], dx + 0.5, col=11).outputs[0], width, col=11)
+            for dy in (0, 1):
+                v = b.math(f"{label} V{dy} {dx}", "DIVIDE", b.math(f"{label} Y{dy} Centre {dx}", "ADD", y0.outputs[0], dy + 0.5, col=11).outputs[0], height, col=11)
+                uv = b.add("ShaderNodeCombineXYZ", f"{label} UV {dx}{dy}", 12)
+                b.link(u.outputs[0], uv.inputs["X"])
+                b.link(v.outputs[0], uv.inputs["Y"])
+                name = f"{label} Texture" if (dx, dy) == (0, 0) else f"{label} Texture {dx}{dy}"
+                tex = b.add("ShaderNodeTexImage", name, 12, image=image, interpolation="Closest", extension="EXTEND")
+                b.link(uv.outputs[0], tex.inputs["Vector"])
+                taps[dx, dy] = tex.outputs["Color"]
+        bottom = lerp(f"{label} Bottom", fx, taps[0, 0], taps[1, 0], 13)
+        top = lerp(f"{label} Top", fx, taps[0, 1], taps[1, 1], 13)
+        return lerp(f"{label} Bilinear", fy, bottom, top, 13)
 
-    blend = b.add("ShaderNodeMix", "Log Blend", 13, data_type="VECTOR", clamp_factor=True)
+    blend = b.add("ShaderNodeMix", "Log Blend", 14, data_type="VECTOR", clamp_factor=True)
     b.link(frac.outputs[0], blend.inputs[0])
     b.link(sample("Tile A", i0.outputs[0]), blend.inputs[4])
     b.link(sample("Tile B", i1.outputs[0]), blend.inputs[5])

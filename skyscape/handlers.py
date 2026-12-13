@@ -17,6 +17,7 @@ from bpy.app.handlers import persistent
 from .sky import driver
 from .sky.night_nodes import forget_star_image
 from .sky.scene_setup import find_owned, is_owned
+from .sky.world_nodes import forget_tables
 from .timeline import simulated_seconds_at_frame, time_at_frame
 
 _spec_cache: dict[tuple, object] = {}
@@ -84,6 +85,7 @@ def load_post_handler(_filepath=None) -> None:
     """After a file opens, drop cached images and rebuild every SkyScape sky (generated images are lost on save)."""
     _spec_cache.clear()
     forget_star_image()
+    forget_tables()
     for scene in bpy.data.scenes:
         settings = getattr(scene, "skyscape", None)
         if settings is None or is_owned(scene):

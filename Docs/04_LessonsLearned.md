@@ -297,3 +297,8 @@ horizon (or use Cycles with `filter_width = 0.01`) for numeric checks. (3) A **s
 reads an image is tied to that image: the table lookup is one group per table (`SkyScape Sky Table Lookup <key>`). (4) The negative
 control "swap the two tiles fed to the blend" is invisible at sun 20 degrees (neighbouring tiles differ by about 1%); a check at sun
 0.5 degrees catches it (7-10% error).
+(5) **EEVEE's Linear image interpolation mipmaps** (Cycles never does). An atlas read whose coordinates jump between neighbouring
+pixels (the azimuth at the zenith) picks a coarse mip that mixes other tiles: a dark spot straight up (EEVEE/Cycles ratio down to
+0.0005). Fix: `Closest` reads at exact texel centres plus the bilinear in nodes (4 taps per tile); EEVEE then matches Cycles within
+0.1%. (6) A generated image's `as_pointer()` is not proof it still holds the pixels you wrote: after a file load the blank reloaded
+image can reuse the address. Store a probe texel value as an ID property (it survives the save) and compare.
