@@ -21,13 +21,15 @@ s.condition = 0.6
 assert sc.world is not None and sc.world.name.startswith("SkyScape")
 sky = sc.background_set
 assert sky is not None and sky.name.startswith("SkyScape")
-sun_dirs = [n for n in sc.world.node_tree.nodes if n.name.endswith("Sun Direction")]
-z_morning = sun_dirs[0].inputs["Z"].default_value
+z_morning = sc["skyscape_rt_sun_direction"][2]  # time drives runtime values on the user's scene
 s.hour12, s.meridiem = 12, "PM"
-z_noon = next(n for n in sc.world.node_tree.nodes if n.name.endswith("Sun Direction")).inputs["Z"].default_value
+z_noon = sc["skyscape_rt_sun_direction"][2]
+table = [i for i in bpy.data.images if i.name.startswith("SkyScape Sky Table")]
+assert table, "sky table image missing"
 print("SUN Z morning", round(z_morning, 3), "noon", round(z_noon, 3))
 assert z_noon > z_morning > -0.2
 bpy.ops.skyscape.remove_sky()
 after = (sc.world, sc.background_set, len(bpy.data.objects), len(bpy.data.worlds))
 assert after == before, (before, after)
+assert not [k for k in list(sc.keys()) if k.startswith("skyscape_rt_")], "runtime values left on the scene"
 print("SMOKE PASS")
