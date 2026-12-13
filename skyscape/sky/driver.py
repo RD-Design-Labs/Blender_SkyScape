@@ -5,7 +5,8 @@ stand-in in tests). Units: degrees, metres, W/m2, kelvin, seconds; radians only 
 
 Three levels of work, from cheap to costly:
 
-* ``update_sky_time``: moves the sun, moon, stars, clouds, shadow and lamp for a moment. Never touches node topology.
+* ``update_sky_time``: moves the sun, moon, stars, clouds, shadow and lamp for a moment: writes runtime values on the
+  user's scene, moves objects, never edits a node tree.
 * ``build_sky``: rebuilds the world nodes, clouds and shadow plane (condition, seed, overrides, quality, elevation).
 * ``regenerate_state``: redraws the stored cloud layers from the seed, honouring the locks.
 """
@@ -32,6 +33,7 @@ from ..timeline import TimelapseSpec
 from .cloud_nodes import build_clouds, clouds_runtime
 from .cloudmodel import VISIBILITY_RANGE_KM, CloudLayer, Locks, SkyState, build_sky_state, effective_cloud_cover
 from .lighting import SunLight, kelvin_to_rgb, sun_light
+from .probe_refresh import note_sun
 from .runtime import write_runtime
 from .scene_setup import SkyHandle
 from .shadow_plane import build_shadow_plane, update_shadow_plane
@@ -255,7 +257,10 @@ def compute_frame(settings, utc: datetime, simulated_seconds: float | None = Non
 
 
 def update_sky_time(handle: SkyHandle, settings, utc: datetime | None = None, simulated_seconds: float | None = None) -> SkyFrame | None:
-    """Move everything the sky draws to a moment (default: the chosen time). No node is added or removed."""
+    """Move everything the sky draws to a moment (default: the chosen time). No node is added or removed.
+
+    Writes the moment's runtime values to the user's scene once, then moves the lamp, compass and shadow plane, then
+    lets ``probe_refresh.note_sun`` decide whether the world light probe re-bakes."""
     if handle.world is None:
         return None
     state = effective_state(settings)
@@ -263,13 +268,14 @@ def update_sky_time(handle: SkyHandle, settings, utc: datetime | None = None, si
     params = atmosphere_params(state, settings.quality, float(settings.elevation_m))
     world_values = world_runtime(frame.sun_direction, frame.moon_direction, frame.sky_rotation, frame.planets, params)
     write_runtime(handle.user_scene, world_values | clouds_runtime(frame.simulated_seconds, frame.sun_direction))
-    if handle.shadow_plane is not None:
-        update_shadow_plane(handle, frame.simulated_seconds, frame.sun_direction)
-    if handle.sun is not None:
+    if handle.sun is not None:  # the lamp and compass first: a broken shadow plane must never stop the light following the sun
         apply_sun_light(handle.sun, frame.light, frame.sun_direction, sun_overrides(settings))
     if handle.compass is not None:
         handle.compass.rotation_euler = (0.0, 0.0, -math.radians(float(settings.north_offset_deg)))
         handle.compass.hide_viewport = not settings.show_compass
+    if handle.shadow_plane is not None:
+        update_shadow_plane(handle, frame.simulated_seconds, frame.sun_direction)
+    note_sun(handle.world, frame.sun_direction)  # re-bakes the world light probe, throttled
     return frame
 
 

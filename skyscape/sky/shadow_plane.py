@@ -135,9 +135,10 @@ def update_shadow_plane(handle: SkyHandle, simulated_seconds: float, sun_directi
     plane = handle.shadow_plane
     if plane is None or not plane.data.materials:
         return
-    base = float(plane[BASE_ALTITUDE_PROP])  # a built plane always has it
-    if not plane.get("skyscape_layer_count"):
+    base = plane.get(BASE_ALTITUDE_PROP)  # a built plane has it; without it the plane is left where it is
+    if base is None or not plane.get("skyscape_layer_count"):
         return
+    base = float(base)
     sx, sy, sz = sun_direction
     lift = 1.0 / max(sz, MIN_LIFT_SINE)
     camera = handle.user_scene.camera

@@ -1,6 +1,7 @@
 """Tests for skyscape.handlers: frame-driven sky, timelapse, keyframes, file round trip, undo, cost. Runs only under Blender."""
 
 import os
+import tempfile
 import time
 import types
 from datetime import UTC
@@ -20,7 +21,8 @@ from skyscape.constants import OWNED_PROP  # isort: skip
 from skyscape.sky import driver  # isort: skip
 from skyscape.sky.night_nodes import forget_star_image  # isort: skip
 from skyscape.sky import world_nodes  # isort: skip
-from skyscape.sky.scene_setup import find_owned  # isort: skip
+from skyscape.sky.runtime import FIELDS, PREFIX, write_runtime  # isort: skip
+from skyscape.sky.scene_setup import find_owned, remove_sky  # isort: skip
 
 pytestmark = pytest.mark.blender
 
@@ -39,6 +41,11 @@ def _sun_direction(scene):
 def _true_direction(settings, utc):
     pos = sun_position(julian_day(utc), settings.latitude_deg, settings.longitude_deg)
     return horizontal_to_direction(pos.azimuth_deg, pos.elevation_deg, settings.north_offset_deg)
+
+
+def _rt_keys(idblock):
+    """The runtime keys on a datablock (an ID is not iterable; ``items`` gives its custom properties)."""
+    return [k for k, _ in idblock.items() if k.startswith(PREFIX)]
 
 
 def _owned_counts():
@@ -187,12 +194,294 @@ def test_handler_survives_a_reversed_frame_range(ui_scene):
 
 def test_handler_survives_a_broken_sky(ui_scene, capsys):
     """Review finding: one broken piece of the sky (once a deleted node) raised KeyError on every frame; now it logs once.
-    The per-frame path writes no node any more, so break what it still reads: the shadow plane's base altitude."""
+    The per-frame path writes no node any more, so break what it still reads: the shadow plane's base altitude, made
+    unreadable (a string). The lamp is moved before the plane, so a broken plane never stops it following the sun."""
     bpy.ops.skyscape.create_sky()
     handle = find_owned(bpy.context)
-    del handle.shadow_plane["skyscape_base_altitude_m"]
+    handle.shadow_plane["skyscape_base_altitude_m"] = "not a number"
     handlers._reported.clear()
+    s = ui_scene.skyscape
+    s.hour12, s.meridiem = 9, "AM"  # the update callback raises too; the handler is what must not
     handlers.frame_change_handler(ui_scene)
     handlers.frame_change_handler(ui_scene)
     out = capsys.readouterr().out
     assert out.count("SkyScape: could not update the sky") == 1
+    got, want = np.array(_sun_direction(ui_scene)), np.array(_true_direction(s, driver.moment_utc(s)))
+    assert np.degrees(np.arccos(np.clip(got @ want, -1, 1))) < 0.05  # the lamp still follows the sun
+
+
+def test_shadow_plane_without_base_altitude_does_not_stop_the_sky(ui_scene, capsys):
+    """Ruling R11: a plane missing its base altitude is skipped (not shifted), never an error."""
+    bpy.ops.skyscape.create_sky()
+    handle = find_owned(bpy.context)
+    del handle.shadow_plane["skyscape_base_altitude_m"]
+    before = tuple(handle.shadow_plane.location)
+    handlers._reported.clear()
+    s = ui_scene.skyscape
+    s.hour12, s.meridiem = 9, "AM"
+    handlers.frame_change_handler(ui_scene)
+    assert "SkyScape: could not update the sky" not in capsys.readouterr().out
+    assert tuple(handle.shadow_plane.location) == before
+    got, want = np.array(_sun_direction(ui_scene)), np.array(_true_direction(s, driver.moment_utc(s)))
+    assert np.degrees(np.arccos(np.clip(got @ want, -1, 1))) < 0.05
+
+
+# ---------------------------------------------------------------- renders (the values reach what Blender draws)
+
+
+def _new_object(scene, name, data):
+    obj = bpy.data.objects.new(name, data)
+    scene.collection.objects.link(obj)
+    return obj
+
+
+def _remove_objects(objects):
+    for obj in objects:
+        data = obj.data
+        bpy.data.objects.remove(obj)
+        if isinstance(data, bpy.types.Camera):
+            bpy.data.cameras.remove(data)
+        elif isinstance(data, bpy.types.Mesh):
+            bpy.data.meshes.remove(data)
+
+
+def _camera(scene, location, rotation_euler, angle_deg=None, clip_end_m=100.0):
+    data = bpy.data.cameras.new("test cam")
+    data.clip_end = clip_end_m
+    if angle_deg is not None:
+        data.angle = np.radians(angle_deg)
+    cam = _new_object(scene, "test cam", data)
+    cam.location, cam.rotation_euler = location, rotation_euler
+    scene.camera = cam
+    return cam
+
+
+def _mesh(scene, name, verts, faces):
+    mesh = bpy.data.meshes.new(name)
+    mesh.from_pydata(verts, [], faces)
+    mesh.update()
+    return _new_object(scene, name, mesh)
+
+
+def _cube(scene):
+    v = [(x, y, z) for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)]
+    faces = [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)]
+    return _mesh(scene, "test cube", v, faces)
+
+
+def _ground(scene, half_m=20000.0):
+    h = half_m
+    return _mesh(scene, "test ground", [(-h, -h, 0.0), (h, -h, 0.0), (h, h, 0.0), (-h, h, 0.0)], [(0, 1, 2, 3)])
+
+
+def _output_settings(scene, width, height):
+    scene.render.resolution_x, scene.render.resolution_y = width, height
+    scene.render.resolution_percentage = 100
+    scene.render.image_settings.file_format = "OPEN_EXR"
+    scene.render.image_settings.color_mode = "RGB"  # an alpha-0 (black) background render must show as black, not pass
+    scene.render.image_settings.color_depth = "32"
+
+
+def _cycles(scene, samples=8):
+    scene.render.engine = "CYCLES"
+    scene.cycles.samples = samples
+    scene.cycles.device = "CPU"
+    scene.cycles.use_denoising = False
+
+
+def _read_exr(path):
+    """(height, width, 3) linear RGB, row 0 at the bottom."""
+    img = bpy.data.images.load(path)
+    try:
+        w, h = img.size
+        px = np.empty(w * h * 4, dtype=np.float32)
+        img.pixels.foreach_get(px)
+    finally:
+        bpy.data.images.remove(img)
+    return px.reshape(h, w, 4)[:, :, :3].astype(np.float64)
+
+
+def _render_still(scene, width, height):
+    _output_settings(scene, width, height)
+    path = os.path.join(tempfile.mkdtemp(prefix="skyscape_handlers_"), "still.exr")
+    scene.render.filepath = path
+    bpy.ops.render.render(write_still=True, scene=scene.name)
+    return _read_exr(path)
+
+
+def _luminance(rgb):
+    return float((0.2126 * rgb[..., 0] + 0.7152 * rgb[..., 1] + 0.0722 * rgb[..., 2]).mean())
+
+
+def _centre(rgb):
+    h, w, _ = rgb.shape
+    return _luminance(rgb[int(h * 0.4):int(h * 0.6), int(w * 0.4):int(w * 0.6)])
+
+
+def _zenith_luminance(scene):
+    """Mean luminance of a 30 degree view straight up (Cycles, CPU)."""
+    cam = _camera(scene, (0.0, 0.0, 2.0), (np.pi, 0.0, 0.0), angle_deg=30.0)  # a camera looks down its -Z: turned over, up
+    _cycles(scene, samples=4)
+    try:
+        return _luminance(_render_still(scene, 16, 16))
+    finally:
+        _remove_objects([cam])
+
+
+def _utc_for_elevation(settings, target_deg):
+    """The UTC moment, at a whole minute of the afternoon or evening of the settings' date, whose (refracted) sun
+    elevation is closest to the target."""
+    stand_in = types.SimpleNamespace(**{k: getattr(settings, k) for k in ("time_mode", "year", "month", "day", "timezone", "longitude_deg")})
+    best = None
+    for hour in range(12, 24):
+        for minute in range(60):
+            stand_in.hour12, stand_in.minute, stand_in.meridiem = hour % 12 or 12, minute, "PM"
+            utc = driver.moment_utc(stand_in)
+            el = sun_position(julian_day(utc), settings.latitude_deg, settings.longitude_deg).elevation_deg
+            if best is None or abs(el - target_deg) < best[0]:
+                best = (abs(el - target_deg), utc)
+    return best[1]
+
+
+def _sides(rgb):
+    """Mean luminance of the left and right 7.5% of the frame (sky only: the cube fills the middle)."""
+    w = rgb.shape[1]
+    n = max(int(w * 0.075), 1)
+    return _luminance(np.concatenate([rgb[:, :n], rgb[:, -n:]], axis=1))
+
+
+@pytest.mark.parametrize("isolated", [True, False], ids=["runtime_only", "whole_sky"])
+def test_animation_render_follows_the_sun(ui_scene, monkeypatch, isolated):
+    """The spike's render_probe as a test: an EEVEE animation render (background, so no render job) with the sun at 60,
+    -4 and 60 degrees set by the frame handler alone (no keyframe: an animated property re-evaluates the scene by
+    itself). Frame 2 must match a fresh still at -4 degrees.
+
+    ``runtime_only`` takes out every other per-frame write that tags the depsgraph (the lamp, the shadow plane, the
+    compass, the throttled world refresh): any of them also carries the runtime values into the render, which would
+    hide a missing scene tag. ``whole_sky`` is the real handler with nothing taken out."""
+    s = ui_scene.skyscape
+    bpy.ops.skyscape.create_sky()
+    moments = {1: _utc_for_elevation(s, 60.0), 2: _utc_for_elevation(s, -4.0), 3: _utc_for_elevation(s, 60.0)}
+    monkeypatch.setattr(driver, "moment_utc", lambda settings: moments[settings.id_data.frame_current])  # the time a timelapse would give
+    if isolated:
+        for name in ("note_sun", "apply_sun_light", "update_shadow_plane"):
+            monkeypatch.setattr(driver, name, lambda *a, **k: None)
+        compass = find_owned(bpy.context).compass
+        bpy.data.objects.remove(compass)
+    objects = [_cube(ui_scene), _camera(ui_scene, (0.0, -6.0, 0.0), (np.pi / 2, 0.0, 0.0))]  # cube fills the centre, sky at the sides
+    ui_scene.render.engine = "BLENDER_EEVEE"
+    ui_scene.eevee.taa_render_samples = 8
+    _output_settings(ui_scene, 160, 90)
+    out = tempfile.mkdtemp(prefix="skyscape_anim_")
+    ui_scene.render.filepath = os.path.join(out, "anim_")
+    ui_scene.frame_start, ui_scene.frame_end = 1, 3
+    try:
+        ui_scene.frame_set(1)
+        start = time.perf_counter()
+        bpy.ops.render.render(animation=True, scene=ui_scene.name)
+        print(f"animation render (3 frames): {time.perf_counter() - start:.1f} s")
+        assert not handlers.rendering()  # the render-state count went back to zero
+        frames = [_read_exr(os.path.join(out, f"anim_{f:04d}.exr")) for f in (1, 2, 3)]
+        ui_scene.frame_set(2)
+        find_owned(bpy.context).world.update_tag()
+        ui_scene.update_tag()
+        still = _render_still(ui_scene, 160, 90)
+    finally:
+        _remove_objects(objects)
+    cube = [_centre(px) for px in (*frames, still)]
+    sky = [_sides(px) for px in (*frames, still)]
+    print("cube centre f1 {:.5f} f2 {:.5f} f3 {:.5f} still(-4) {:.5f}".format(*cube))
+    print("sky sides   f1 {:.5f} f2 {:.5f} f3 {:.5f} still(-4) {:.5f}".format(*sky))
+    assert min(px.max() for px in frames) > 0.0  # not a black (alpha 0) render
+    assert sky[0] > 2.0 * sky[1] and sky[2] > 2.0 * sky[1] and cube[0] > 1.2 * cube[1]  # the sun really changed
+    assert cube[1] == pytest.approx(cube[3], rel=0.02)
+    assert sky[1] == pytest.approx(sky[3], rel=0.02)
+    assert cube[2] == pytest.approx(cube[0], rel=0.02) and sky[2] == pytest.approx(sky[0], rel=0.02)
+
+
+def test_two_scenes_keep_their_own_time(ui_scene):
+    """Each user scene keeps its own runtime values: 09:00 and 19:00 (a December evening: night) render their own zenith."""
+    other = bpy.data.scenes.new("UI test scene 2")
+    try:
+        for scene, hour, meridiem in ((ui_scene, 9, "AM"), (other, 7, "PM")):
+            scene.skyscape.month = 12
+            with bpy.context.temp_override(scene=scene):
+                bpy.ops.skyscape.create_sky()
+            scene.skyscape.meridiem, scene.skyscape.hour12 = meridiem, hour
+        morning, evening = _zenith_luminance(ui_scene), _zenith_luminance(other)
+        print(f"zenith 09:00 {morning:.5f} 19:00 {evening:.5f}")
+        assert morning > 2.0 * evening
+        assert ui_scene["skyscape_rt_sun_direction"][2] > 0.0 > other["skyscape_rt_sun_direction"][2]
+    finally:
+        context = types.SimpleNamespace(scene=other, window=None)
+        if find_owned(context) is not None:
+            remove_sky(context)
+        bpy.data.scenes.remove(other)
+
+
+def test_sky_scene_mode_writes_to_the_user_scene(ui_scene, monkeypatch):
+    """Sky scene mode: the runtime values live on the user's scene only, and both the world and the cloud-shadow plane
+    (an object of the Sky scene, rendered as the user scene's Background Set) read them from there."""
+    s = ui_scene.skyscape
+    s.condition = 0.7
+    bpy.ops.skyscape.create_sky()
+    handle = find_owned(bpy.context)
+    assert handle.mode == "sky_scene" and handle.scene is not ui_scene
+    assert set(_rt_keys(ui_scene)) == {PREFIX + f for f in FIELDS}
+    assert _rt_keys(handle.scene) == []
+
+    # The world: two sun times written to the user scene give a different zenith.
+    start = time.perf_counter()
+    s.meridiem, s.hour12 = "AM", 6
+    dawn = _zenith_luminance(ui_scene)
+    s.meridiem, s.hour12 = "PM", 12
+    noon = _zenith_luminance(ui_scene)
+    print(f"sky scene mode zenith ({time.perf_counter() - start:.1f} s) 06:00 {dawn:.5f} 12:00 {noon:.5f}")
+    assert noon > 1.5 * dawn
+
+    # The shadow plane: only the user scene's cloud clock changes between two renders of the ground; the shadows move.
+    assert handle.shadow_plane["skyscape_layer_count"] >= 1
+    altitude = handle.shadow_plane["skyscape_base_altitude_m"]
+    objects = [_ground(ui_scene), _camera(ui_scene, (0.0, 0.0, altitude * 0.5), (0.0, 0.0, 0.0), angle_deg=120.0, clip_end_m=altitude * 4.0)]
+    driver.update_sky_time(handle, s)  # centre the plane over the new camera
+    monkeypatch.setattr(driver, "update_sky_time", lambda *a, **k: None)  # nothing but the writes below changes now
+    _cycles(ui_scene, samples=8)
+    start = time.perf_counter()
+    try:
+        renders = []
+        for clock in (0.0, 3000.0):  # Cycles is deterministic: the same values render the same pixels (a repeat measured 0.0000)
+            write_runtime(ui_scene, {"cloud_clock_s": clock})
+            renders.append(_render_still(ui_scene, 48, 48))
+        handle.shadow_plane.hide_render = True
+        bare = _luminance(_render_still(ui_scene, 48, 48))
+        handle.shadow_plane.hide_render = False
+    finally:
+        _remove_objects(objects)
+    lum = [0.2126 * px[..., 0] + 0.7152 * px[..., 1] + 0.0722 * px[..., 2] for px in renders]
+    change = float(np.abs(lum[0] - lum[1]).mean()) / max(bare, 1e-9)
+    print(f"ground renders {time.perf_counter() - start:.1f} s: clock 0 {_luminance(renders[0]):.4f} clock 3000 {_luminance(renders[1]):.4f} "
+          f"no plane {bare:.4f} | mean pixel change {change:.4f}")
+    assert bare > 1.1 * _luminance(renders[0])  # the plane casts cloud shadow
+    assert change > 0.05  # and the shadows follow the clock written to the user scene
+    assert _rt_keys(handle.scene) == []
+
+
+def test_sky_survives_save_and_reload(addon):
+    """Save, reopen, render: the sky table is back and the zenith looks as it did before saving."""
+    scene = bpy.context.scene
+    bpy.ops.skyscape.create_sky()
+    before = _zenith_luminance(scene)
+    path = os.path.join(tempfile.mkdtemp(prefix="skyscape_reload_"), "reload.blend")
+    bpy.ops.wm.save_as_mainfile(filepath=path, copy=True)
+    forget_star_image()
+    bpy.ops.wm.open_mainfile(filepath=path)
+    try:
+        scene = bpy.context.scene
+        assert any(i.name.startswith("SkyScape Sky Table ") for i in bpy.data.images)
+        after = _zenith_luminance(scene)
+        print(f"zenith before save {before:.5f} after reload {after:.5f}")
+        assert after > 1e-3  # not black
+        assert after == pytest.approx(before, rel=0.05)
+        bpy.ops.skyscape.remove_sky()
+    finally:
+        bpy.ops.wm.read_factory_settings(use_empty=True)

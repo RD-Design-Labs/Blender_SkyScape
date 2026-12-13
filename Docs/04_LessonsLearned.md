@@ -302,3 +302,17 @@ pixels (the azimuth at the zenith) picks a coarse mip that mixes other tiles: a 
 0.0005). Fix: `Closest` reads at exact texel centres plus the bilinear in nodes (4 taps per tile); EEVEE then matches Cycles within
 0.1%. (6) A generated image's `as_pointer()` is not proof it still holds the pixels you wrote: after a file load the blank reloaded
 image can reuse the address. Store a probe texel value as an ID property (it survives the save) and compare.
+
+
+## [render] [handlers] [depsgraph] Animation renders and runtime custom properties: is_job_running is False in background, and any object write hides the bug (2026-12-13)
+Met in own-sky-table Task 6. (1) **`bpy.app.is_job_running("RENDER")` is False inside frame handlers of a background render**
+(`bpy.ops.render.render(animation=True)` from a script, and so `blender -b -a`): the render runs without a job. Printed per frame:
+False on every frame. A "tag only while a render job runs" check never fires there; `handlers.rendering()` also counts
+render_init against render_complete/render_cancel. (2) The spike's rule (a raw scene custom property written by a frame handler
+reaches an animation render only with `scene.update_tag()`) holds, but **any other depsgraph-tagging write in the same handler also
+carries the values**: the compass `rotation_euler` assignment (even to the same value), the lamp, the shadow plane location or a
+`world.update_tag()` each made the render follow without the scene tag; so did keyframed settings (the animated scene re-evaluates).
+A test of the scene tag must take all of those out (`test_animation_render_follows_the_sun[runtime_only]`), or its negative control
+stays green. (3) A test camera's default `clip_end` (100 m) hides a ground seen from hundreds of metres up: the render shows only the
+world, and shadow checks read "no shadow". Set `clip_end` for altitude shots.
+

@@ -2,10 +2,13 @@
 
 ``frame_change_handler`` runs after every frame change (viewport scrub, playback and render). For a scene with a SkyScape
 sky it computes the moment to show (the timelapse mapping when the timelapse is on, else the manual time, which may be
-keyframed) and calls ``driver.update_sky_time``. A scene without a SkyScape sky is never touched.
+keyframed) and calls ``driver.update_sky_time``, which writes runtime values on the scene. During a render it also
+tags the scene (``scene.update_tag()``): without that an animation render can keep the first frame's values. The
+render_init / render_complete / render_cancel handlers tell it a render is running, because a background render has
+no render job for ``bpy.app.is_job_running``. A scene without a SkyScape sky is never touched.
 
 ``load_post_handler`` runs after a file opens: generated images (the baked star map) do not survive a save, so every sky
-is rebuilt, which re-bakes them. Both handlers are ``persistent`` (Blender drops other handlers on file load) and are
+is rebuilt, which re-bakes them. All handlers are ``persistent`` (Blender drops other handlers on file load) and are
 registered at most once however often ``register`` runs.
 """
 
@@ -14,7 +17,7 @@ import types
 import bpy
 from bpy.app.handlers import persistent
 
-from .sky import driver
+from .sky import driver, probe_refresh
 from .sky.night_nodes import forget_star_image
 from .sky.scene_setup import find_owned, is_owned
 from .sky.world_nodes import forget_tables
@@ -74,10 +77,34 @@ def _drive_sky(scene) -> None:
     spec = _spec_for(settings) if settings.tl_enabled else None
     if spec is None:  # manual time (possibly keyframed), or a timelapse span that does not exist here
         driver.update_sky_time(handle, settings)
-        return
-    frame = scene.frame_current
-    utc = time_at_frame(spec, frame, float(settings.latitude_deg), float(settings.longitude_deg))
-    driver.update_sky_time(handle, settings, utc, simulated_seconds_at_frame(spec, frame))
+    else:
+        frame = scene.frame_current
+        utc = time_at_frame(spec, frame, float(settings.latitude_deg), float(settings.longitude_deg))
+        driver.update_sky_time(handle, settings, utc, simulated_seconds_at_frame(spec, frame))
+    if rendering():
+        scene.update_tag()  # a render only sees runtime values a frame handler wrote if the scene is tagged; the viewport needs no tag
+
+
+_render_depth = 0  # renders between render_init and render_complete/render_cancel
+
+
+def rendering() -> bool:
+    """True during a render. ``is_job_running("RENDER")`` alone misses a background render (``blender -b -a``, or
+    ``bpy.ops.render.render`` from a script): it runs without a job, so the init/complete handlers count it too."""
+    return _render_depth > 0 or bpy.app.is_job_running("RENDER")
+
+
+@persistent
+def render_init_handler(_scene=None, _depsgraph=None) -> None:
+    global _render_depth
+    _render_depth += 1
+
+
+@persistent
+def render_done_handler(_scene=None, _depsgraph=None) -> None:
+    """render_complete and render_cancel."""
+    global _render_depth
+    _render_depth = max(_render_depth - 1, 0)
 
 
 @persistent
@@ -86,6 +113,7 @@ def load_post_handler(_filepath=None) -> None:
     _spec_cache.clear()
     forget_star_image()
     forget_tables()
+    probe_refresh.forget()
     for scene in bpy.data.scenes:
         settings = getattr(scene, "skyscape", None)
         if settings is None or is_owned(scene):
@@ -98,7 +126,13 @@ def load_post_handler(_filepath=None) -> None:
                 _report_once(scene, exc)
 
 
-_HANDLERS = (("frame_change_post", frame_change_handler), ("load_post", load_post_handler))
+_HANDLERS = (
+    ("frame_change_post", frame_change_handler),
+    ("load_post", load_post_handler),
+    ("render_init", render_init_handler),
+    ("render_complete", render_done_handler),
+    ("render_cancel", render_done_handler),
+)
 
 
 def _remove_ours(handler_list, function) -> None:
@@ -115,6 +149,8 @@ def register() -> None:
 
 
 def unregister() -> None:
+    global _render_depth
     for list_name, function in _HANDLERS:
         _remove_ours(getattr(bpy.app.handlers, list_name), function)
     _spec_cache.clear()
+    _render_depth = 0

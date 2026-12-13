@@ -21,7 +21,7 @@ skyscape/                 the extension (zip root for Blender Extensions)
   constants.py           OWNED_PROP, NAME_PREFIX, role and scene-mode names, owned_name(), pure Python
   timeline.py             frame to simulated UTC (linear time, linear shadow angle, dwell) and the linear wind clock, pure Python
   __init__.py             register/unregister (properties, operators, panels)
-  handlers.py             (bpy) persistent frame_change_post (timelapse or manual/keyframed time) and load_post (rebuild skies, re-bake star map) handlers, registered once
+  handlers.py             (bpy) persistent frame_change_post (timelapse or manual/keyframed time; tags the scene while rendering), load_post (rebuild skies, re-bake star map) and render_init/complete/cancel (render-state count) handlers, registered once
   properties.py           (bpy) SkyScapeSettings on Scene.skyscape, update callbacks, quiet(), found_places; operators.py (bpy) create/remove sky, search, online, paste, map, event, randomize, timelapse; panels.py (bpy) sidebar: Place, Time (+Timelapse), Sky, Advanced (5 sub-panels)
   astro/                  pure-Python astronomy: timeutil.py (JD, delta T, sidereal), coords.py, sun.py (apparent sun, refraction),
                           solartime.py (equation of time, solar time), events.py (dawn to dusk, polar status),
@@ -35,6 +35,7 @@ skyscape/                 the extension (zip root for Blender Extensions)
                           world_nodes.py (bpy: build_world, world_runtime, table_image, atmosphere_params: sky table lookup group per atmosphere, camera-only sun disc, + night mix; per-frame values from runtime attributes), night_nodes.py (bpy: star map bake, Milky Way, moon, planets),
                           cloud_nodes.py (bpy: build_clouds, update_clouds_time; shared density group + a group per cloud kind),
                           sun_light.py (bpy: apply_sun_light, SunOverrides, SUN_ENERGY_PER_W_M2 calibration), shadow_plane.py (bpy: build/update the cloud-shadow plane)
+                          probe_refresh.py (throttled world light-probe refresh: should_refresh pure, note_sun with one bpy.app.timers callback per world)
                           night_math.py (night factor, star brightness and colour, pure), nodebuilder.py (tagged node helper)
                           driver.py (bpy: settings to sky: moment_utc, compute_frame, update_sky_time, build_sky, events, timelapse_spec, readouts)
                           cloudmodel.py (Sky Condition to layers, seeded, locks, effective_cloud_cover), pure Python

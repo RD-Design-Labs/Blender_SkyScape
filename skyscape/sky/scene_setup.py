@@ -11,6 +11,8 @@ Ownership rules, enforced here and nowhere else:
   a user object called ``SkyScape_mine`` is never touched.
 * The only user datablock modified is the user's Scene: its ``world`` and ``background_set`` pointers change, and the
   previous values are kept in custom properties so ``remove_sky`` restores them exactly (and then deletes the properties).
+  The per-frame runtime values (``skyscape_rt_*`` custom properties, see ``runtime``) also live on it; ``remove_sky``
+  deletes them.
 * Handles are looked up fresh on every call. Nothing caches a datablock, so a deleted piece cannot leave a stale reference.
 """
 
@@ -32,6 +34,8 @@ from ..constants import (
     SCENE_MODE_SKY_SCENE,
     owned_name,
 )
+from . import probe_refresh
+from .runtime import clear_runtime
 
 DEFAULT_SCENE_MODE: Literal["sky_scene", "current_scene"] = SCENE_MODE_SKY_SCENE  # Task 1 spike: Background Set works
 _SHADOW_PLANE_ALTITUDE_M = 1500.0
@@ -217,6 +221,9 @@ def remove_sky(context: "bpy.types.Context") -> None:
     for prop in (PREV_WORLD_PROP, PREV_BACKGROUND_PROP):
         if prop in user:
             del user[prop]
+    clear_runtime(user)  # only the skyscape_rt_* values SkyScape wrote
+    if handle is not None and handle.world is not None:
+        probe_refresh.forget(handle.world.name)
 
     # 2. Delete owned objects (and their owned data) belonging to this sky. The tag and the user-scene name find
     # them even if the user renamed things; the handle finds them even if the user renamed the scene.
