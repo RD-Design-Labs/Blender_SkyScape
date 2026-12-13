@@ -16,7 +16,8 @@ from skyscape.astro.sun import sun_position
 from skyscape.astro.timeutil import julian_day
 from skyscape.constants import OWNED_PROP
 from skyscape.sky.cloudmodel import build_sky_state
-from skyscape.sky.world_nodes import build_world, update_world_time
+from skyscape.sky.runtime import write_runtime
+from skyscape.sky.world_nodes import atmosphere_params, build_world, world_runtime
 
 LAT, LON = 47.6062, -122.3321
 PDT = timezone(timedelta(hours=-7))
@@ -42,7 +43,8 @@ sc.view_settings.view_transform = "AgX"
 world = bpy.data.worlds.new("SkyScape World")
 world[OWNED_PROP] = True
 sc.world = world
-build_world(world, build_sky_state(0.1, 3), "standard")
+WORLD_STATE = build_sky_state(0.1, 3)
+build_world(world, WORLD_STATE, "standard")
 cd = bpy.data.cameras.new("c")
 cam = bpy.data.objects.new("c", cd)
 sc.collection.objects.link(cam)
@@ -55,7 +57,7 @@ for name in only:
     moon = moon_position(jd, LAT, LON)
     pl = {k: (hd(v.azimuth_deg, v.elevation_deg), v.magnitude) for k, v in planet_positions(jd, LAT, LON).items() if v.elevation_deg > -2}
     mdir = hd(moon.azimuth_deg, moon.elevation_deg)
-    update_world_time(world, hd(sun.azimuth_deg, sun.elevation_deg), mdir, sky_rotation_matrix(jd, LAT, LON), pl)
+    write_runtime(sc, world_runtime(hd(sun.azimuth_deg, sun.elevation_deg), mdir, sky_rotation_matrix(jd, LAT, LON), pl, atmosphere_params(WORLD_STATE, "standard", 0.0)))
     look = mdir if az is None else hd(az, el)
     cd.angle = math.radians(fov)
     cam.rotation_quaternion = Vector(look).to_track_quat("-Z", "Y")

@@ -32,10 +32,11 @@ from ..timeline import TimelapseSpec
 from .cloud_nodes import build_clouds, update_clouds_time
 from .cloudmodel import VISIBILITY_RANGE_KM, CloudLayer, Locks, SkyState, build_sky_state, effective_cloud_cover
 from .lighting import SunLight, kelvin_to_rgb, sun_light
+from .runtime import write_runtime
 from .scene_setup import SkyHandle
 from .shadow_plane import build_shadow_plane, update_shadow_plane
 from .sun_light import SunOverrides, apply_sun_light
-from .world_nodes import build_world, update_world_time
+from .world_nodes import atmosphere_params, build_world, world_runtime
 
 # (identifier, label, description) for the Event preset menu; ``event_time`` resolves each.
 EVENT_ITEMS: tuple[tuple[str, str, str], ...] = (
@@ -259,7 +260,9 @@ def update_sky_time(handle: SkyHandle, settings, utc: datetime | None = None, si
         return None
     state = effective_state(settings)
     frame = compute_frame(settings, moment_utc(settings) if utc is None else utc, simulated_seconds, state)
-    update_world_time(handle.world, frame.sun_direction, frame.moon_direction, frame.sky_rotation, frame.planets)
+    params = atmosphere_params(state, settings.quality, float(settings.elevation_m))
+    world_values = world_runtime(frame.sun_direction, frame.moon_direction, frame.sky_rotation, frame.planets, params)
+    write_runtime(handle.user_scene, world_values)
     update_clouds_time(handle.world, frame.simulated_seconds, frame.sun_direction)
     if handle.shadow_plane is not None:
         update_shadow_plane(handle, frame.simulated_seconds, frame.sun_direction)

@@ -25,9 +25,10 @@ import gpu
 from skyscape.astro.coords import horizontal_to_direction as hd
 from skyscape.sky.cloud_nodes import build_clouds, update_clouds_time
 from skyscape.sky.cloudmodel import build_sky_state
+from skyscape.sky.runtime import write_runtime
 from skyscape.sky.scene_setup import create_sky
 from skyscape.sky.shadow_plane import build_shadow_plane, update_shadow_plane
-from skyscape.sky.world_nodes import build_world, update_world_time
+from skyscape.sky.world_nodes import atmosphere_params, build_world, world_runtime
 
 IDENTITY = ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0))
 args = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else []
@@ -121,14 +122,14 @@ def breakdown() -> None:
                 build_clouds(handle.world, state.layers, tier)
             if "shadow" in parts:
                 build_shadow_plane(handle, state.layers, tier)
-            update_world_time(handle.world, hd(235.0, 40.0), (0.0, 0.0, -1.0), IDENTITY, {})
+            write_runtime(handle.user_scene, world_runtime(hd(235.0, 40.0), (0.0, 0.0, -1.0), IDENTITY, {}, atmosphere_params(state, tier, 0.0)))
 
-        def step(n, handle=handle, parts=parts, mode=mode):
+        def step(n, handle=handle, parts=parts, mode=mode, tier=tier):
             sun_dir = hd(235.0, 40.0 + 0.01 * n)
             if mode == "orbit" or handle is None:
                 orbit(n)
             elif mode == "sun":
-                update_world_time(handle.world, sun_dir, (0.0, 0.0, -1.0), IDENTITY, {})
+                write_runtime(handle.user_scene, world_runtime(sun_dir, (0.0, 0.0, -1.0), IDENTITY, {}, atmosphere_params(state, tier, 0.0)))
             elif mode == "sunlamp":  # the Sun lamp turns: every shadow map is drawn again, the shadow plane included
                 from mathutils import Vector
 
@@ -174,7 +175,7 @@ def run(tier: str) -> list[float]:
     if part == "":
         build_shadow_plane(handle, state.layers, tier)
     sun_dir = hd(235.0, 40.0)
-    update_world_time(handle.world, sun_dir, (0.0, 0.0, -1.0), IDENTITY, {})
+    write_runtime(handle.user_scene, world_runtime(sun_dir, (0.0, 0.0, -1.0), IDENTITY, {}, atmosphere_params(state, tier, 0.0)))
     return _time_frames(handle, sun_dir)
 
 

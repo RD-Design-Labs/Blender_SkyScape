@@ -1,7 +1,8 @@
 """Night half of the World shader: stars, Milky Way, moon disc with phase, planets. Needs bpy.
 
-Everything lives in the celestial frame or is computed from directions, so the per-frame update only changes
-input values (``world_nodes.update_world_time``), never the node tree.
+Everything lives in the celestial frame or is computed from directions. Every per-frame value (sun, moon and planet
+directions, planet strengths, the celestial axes) is read from the scene's runtime values (``runtime.runtime_socket``),
+so moving through time never edits the node tree.
 
 Star map convention (also the one of ``data/milkyway.jpg``, checked in ``tests/test_world_nodes.py``): an
 equirectangular map in J2000 celestial coordinates with RA 0 h in the middle and RA increasing to the left, which
@@ -10,6 +11,7 @@ is exactly what Blender's Environment Texture produces for the vector (cos dec c
 
 import math
 import os
+from collections.abc import Callable
 
 import bpy
 import numpy as np
@@ -114,16 +116,20 @@ def moon_image() -> "bpy.types.Image":
     return image
 
 
-def build_night(b: NodeBuilder, direction, quality: Quality):
-    """Add the night nodes; ``direction`` is the socket carrying the world-space view direction.
+RuntimeSockets = Callable[[str], "bpy.types.NodeSocket"]
+
+
+def build_night(b: NodeBuilder, direction, quality: Quality, rt: RuntimeSockets):
+    """Add the night nodes; ``direction`` is the socket carrying the world-space view direction, ``rt(field)`` returns
+    the (shared) runtime socket of a ``runtime.FIELDS`` field.
 
     Returns the socket of the night radiance (stars, Milky Way, planets) and the socket of the moon radiance.
-    Input values live on: ``Celestial X/Y/Z`` (dot with the rotation matrix columns), ``Sun Direction`` and
-    ``Moon Direction`` (Combine XYZ), and per planet ``<Name> Direction`` (Combine XYZ) and ``<Name> Strength`` (Value).
+    Per-frame inputs: ``celestial_x/y/z`` (the celestial axes in world space), ``sun_direction``, ``moon_direction``,
+    ``celestial_pole``, and per planet ``planet_<name>_direction`` and ``planet_<name>_strength``.
     """
-    # World direction -> celestial (J2000) direction: three dot products with the columns of the rotation matrix.
+    # World direction -> celestial (J2000) direction: dot products with the celestial axes in world space.
     cel = [
-        b.vmath(f"Celestial {axis}", "DOT_PRODUCT", direction, tuple(1.0 if axis == k else 0.0 for k in "XYZ"), col=2)
+        b.vmath(f"Celestial {axis}", "DOT_PRODUCT", direction, rt(f"celestial_{axis.lower()}"), col=2)
         for axis in "XYZ"
     ]
     cvec = b.add("ShaderNodeCombineXYZ", "Celestial Vector", 3)
@@ -139,12 +145,12 @@ def build_night(b: NodeBuilder, direction, quality: Quality):
     total = b.vmath("Stars Plus Milky Way", "ADD", stars.outputs["Color"], mw_gain.outputs[0], col=6)
 
     for name in PLANET_COLORS:
-        total = _add_planet(b, direction, name, total)
+        total = _add_planet(b, direction, name, total, rt)
 
     mask = _horizon_mask(b, direction)
     night = b.vmath("Night Colour", "SCALE", total.outputs[0], col=8, scale=None)
     b.link(mask, night.inputs["Scale"])
-    moon = _build_moon(b, direction, mask)
+    moon = _build_moon(b, direction, mask, rt)
     return night.outputs[0], moon
 
 
@@ -155,34 +161,30 @@ def _horizon_mask(b: NodeBuilder, direction):
     return m.outputs[0]
 
 
-def _add_planet(b: NodeBuilder, direction, name: str, total):
+def _add_planet(b: NodeBuilder, direction, name: str, total, rt: RuntimeSockets):
     title = name.capitalize()
-    pdir = b.add("ShaderNodeCombineXYZ", f"{title} Direction", 5)
-    pdir.inputs["Z"].default_value = -1.0  # below the horizon until the first update
-    strength = b.add("ShaderNodeValue", f"{title} Strength", 5)
-    strength.outputs[0].default_value = 0.0
-    diff = b.vmath(f"{title} Offset", "SUBTRACT", direction, pdir.outputs[0], col=6)
+    pdir = rt(f"planet_{name}_direction")
+    strength = rt(f"planet_{name}_strength")
+    diff = b.vmath(f"{title} Offset", "SUBTRACT", direction, pdir, col=6)
     dist = b.vmath(f"{title} Distance", "LENGTH", diff.outputs[0], col=6)
     sig = math.radians(PLANET_SIGMA_DEG)
     sq = b.math(f"{title} Distance Squared", "MULTIPLY", dist.outputs["Value"], dist.outputs["Value"], col=6)
     expo = b.math(f"{title} Falloff Exponent", "MULTIPLY", sq.outputs[0], -1.0 / (2.0 * sig * sig), col=6)
     glow = b.math(f"{title} Glow", "EXPONENT", expo.outputs[0], col=6)
-    amp = b.math(f"{title} Amplitude", "MULTIPLY", glow.outputs[0], strength.outputs[0], col=7)
+    amp = b.math(f"{title} Amplitude", "MULTIPLY", glow.outputs[0], strength, col=7)
     col = b.vmath(f"{title} Colour", "SCALE", PLANET_COLORS[name], col=7)
     b.link(amp.outputs[0], col.inputs["Scale"])
     return b.vmath(f"With {title}", "ADD", total.outputs[0], col.outputs[0], col=7)
 
 
-def _build_moon(b: NodeBuilder, w, mask):
+def _build_moon(b: NodeBuilder, w, mask, rt: RuntimeSockets):
     """Moon disc: a sphere shaded by the real sun direction (Lommel-Seeliger), so phase and limb come from geometry."""
     sin_r = math.sin(math.radians(MOON_ANGULAR_RADIUS_DEG))
-    mdir = b.add("ShaderNodeCombineXYZ", "Moon Direction", 1)
-    mdir.inputs["Z"].default_value = -1.0
-    sdir = b.add("ShaderNodeCombineXYZ", "Sun Direction", 1)
-    sdir.inputs["Z"].default_value = -1.0
+    moon_dir = rt("moon_direction")
+    sun_dir = rt("sun_direction")
 
-    cos_t = b.vmath("Moon Cosine", "DOT_PRODUCT", w, mdir.outputs[0], col=3)
-    along = b.vmath("Moon Along", "SCALE", mdir.outputs[0], col=3)
+    cos_t = b.vmath("Moon Cosine", "DOT_PRODUCT", w, moon_dir, col=3)
+    along = b.vmath("Moon Along", "SCALE", moon_dir, col=3)
     b.link(cos_t.outputs["Value"], along.inputs["Scale"])
     off = b.vmath("Moon Offset", "SUBTRACT", w, along.outputs[0], col=4)
     off_len = b.vmath("Moon Offset Length", "LENGTH", off.outputs[0], col=4)
@@ -198,26 +200,25 @@ def _build_moon(b: NodeBuilder, w, mask):
     rest = b.math("Moon Depth Squared", "SUBTRACT", 1.0, r2.outputs[0], col=6, clamp=True)
     mu = b.math("Moon Viewing Cosine", "SQRT", rest.outputs[0], col=7)
     side = b.vmath("Moon Surface Sideways", "SCALE", off.outputs[0], col=6, scale=1.0 / sin_r)
-    back = b.vmath("Moon Surface Toward Us", "SCALE", mdir.outputs[0], col=8)
+    back = b.vmath("Moon Surface Toward Us", "SCALE", moon_dir, col=8)
     neg_mu = b.math("Moon Minus Mu", "MULTIPLY", mu.outputs[0], -1.0, col=8)
     b.link(neg_mu.outputs[0], back.inputs["Scale"])
     normal = b.vmath("Moon Normal", "ADD", side.outputs[0], back.outputs[0], col=9)
 
-    mu0_raw = b.vmath("Moon Sun Cosine", "DOT_PRODUCT", normal.outputs[0], sdir.outputs[0], col=10)
+    mu0_raw = b.vmath("Moon Sun Cosine", "DOT_PRODUCT", normal.outputs[0], sun_dir, col=10)
     mu0 = b.math("Moon Lit", "MAXIMUM", mu0_raw.outputs["Value"], 0.0, col=10)
     denom = b.math("Moon Reflectance Denominator", "ADD", mu0.outputs[0], mu.outputs[0], col=11)
     denom_safe = b.math("Moon Denominator Safe", "MAXIMUM", denom.outputs[0], 1e-4, col=11)
     refl = b.math("Moon Reflectance", "DIVIDE", mu0.outputs[0], denom_safe.outputs[0], col=12)
 
     # Selenographic position of each disc point: up = celestial north seen from here, right = celestial west (lunar east).
-    pole = b.add("ShaderNodeCombineXYZ", "Celestial Pole", 1)
-    pole.inputs["Z"].default_value = 1.0
-    pole_along = b.vmath("Moon Pole Along", "SCALE", mdir.outputs[0], col=4)
-    pole_dot = b.vmath("Moon Pole Cosine", "DOT_PRODUCT", pole.outputs[0], mdir.outputs[0], col=3)
+    pole = rt("celestial_pole")
+    pole_along = b.vmath("Moon Pole Along", "SCALE", moon_dir, col=4)
+    pole_dot = b.vmath("Moon Pole Cosine", "DOT_PRODUCT", pole, moon_dir, col=3)
     b.link(pole_dot.outputs["Value"], pole_along.inputs["Scale"])
-    up_raw = b.vmath("Moon Up Raw", "SUBTRACT", pole.outputs[0], pole_along.outputs[0], col=5)
+    up_raw = b.vmath("Moon Up Raw", "SUBTRACT", pole, pole_along.outputs[0], col=5)
     up = b.vmath("Moon Up", "NORMALIZE", up_raw.outputs[0], col=6)
-    right = b.vmath("Moon Right", "CROSS_PRODUCT", mdir.outputs[0], up.outputs[0], col=7)
+    right = b.vmath("Moon Right", "CROSS_PRODUCT", moon_dir, up.outputs[0], col=7)
     nx = b.vmath("Moon Normal X", "DOT_PRODUCT", normal.outputs[0], right.outputs[0], col=10)
     ny = b.vmath("Moon Normal Y", "DOT_PRODUCT", normal.outputs[0], up.outputs[0], col=10)
     lon = b.math("Moon Longitude", "ARCTAN2", nx.outputs["Value"], mu.outputs[0], col=11)

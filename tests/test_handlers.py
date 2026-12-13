@@ -180,7 +180,7 @@ def test_handler_survives_a_node_the_user_deleted(ui_scene, capsys):
     """Review finding: one deleted node in the SkyScape world raised KeyError on every frame; now it logs once."""
     bpy.ops.skyscape.create_sky()
     handle = find_owned(bpy.context)
-    handle.world.node_tree.nodes.remove(handle.world.node_tree.nodes["SkyScape Sun Direction"])
+    handle.world.node_tree.nodes.remove(handle.world.node_tree.nodes["SkyScape Cloud Sun Direction"])  # a node the per-frame path still writes (Task 5 moves it to runtime values)
     handlers._reported.clear()
     handlers.frame_change_handler(ui_scene)
     handlers.frame_change_handler(ui_scene)

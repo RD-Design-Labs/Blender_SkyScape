@@ -14,7 +14,8 @@ from skyscape.sky.cloudmodel import CloudKind, CloudLayer, build_sky_state
 bpy = pytest.importorskip("bpy")
 
 from skyscape.sky.cloud_nodes import build_clouds, update_clouds_time  # isort: skip
-from skyscape.sky.world_nodes import build_world, update_world_time  # isort: skip
+from skyscape.sky.runtime import write_runtime  # isort: skip
+from skyscape.sky.world_nodes import atmosphere_params, build_world, world_runtime  # isort: skip
 
 pytestmark = pytest.mark.blender
 
@@ -22,6 +23,7 @@ KINDS = get_args(CloudKind)
 STATE = build_sky_state(0.0, 1)
 IDENTITY = ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0))
 SUN = (0.0, 0.6, 0.8)  # 53 degrees up, toward north
+WORLD_VALUES = world_runtime(SUN, (0.0, 0.0, -1.0), IDENTITY, {}, atmosphere_params(STATE, "draft", 0.0))
 
 
 def _layer(kind="cumulus", coverage=0.5, wind=10.0, from_deg=270.0, altitude=1500.0, seed=11):
@@ -33,7 +35,6 @@ def world():
     w = bpy.data.worlds.new("cloud test world")
     w[OWNED_PROP] = True
     build_world(w, STATE, "draft")
-    update_world_time(w, SUN, (0.0, 0.0, -1.0), IDENTITY, {})
     yield w
     bpy.data.worlds.remove(w)
     for group in [g for g in bpy.data.node_groups if g.get(OWNED_PROP)]:
@@ -44,6 +45,7 @@ def _render_zenith(world, size=24, samples=4, fov_deg=60.0):
     """Cycles render of the sky straight up. Camera right is world +X, image up is world -Y."""
     scene = bpy.data.scenes.new("cloud render")
     scene.world = world
+    write_runtime(scene, WORLD_VALUES)  # the world reads the moment from the scene that renders
     scene.render.engine = "CYCLES"
     scene.cycles.samples = samples
     scene.cycles.device = "CPU"
@@ -203,4 +205,5 @@ def test_cloud_ambient_takes_the_sky_without_the_sun_disc(world):
     """Shaded cloud is tinted by the sky colour in its direction; a cloud in front of the sun must not pick up the disc."""
     build_clouds(world, (_layer(),), "draft")
     link = world.node_tree.nodes[owned_name("Cloud Ambient From Sky")].inputs[0].links[0]
-    assert link.from_node.name == owned_name("Sky No Disc")
+    assert link.from_node.name == owned_name("Sky Colour")
+    assert link.from_socket.name == "Colour"  # the table lookup's output: the sky without the disc

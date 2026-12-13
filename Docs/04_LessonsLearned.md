@@ -287,3 +287,13 @@ with big blocks**: numpy releases the GIL inside its loops, but blocks of 8192 c
 the GIL), 32768 cells gave 3.8x. Some ops do not scale at all in threads (small einsums, a Python loop of in-place ufuncs).
 (4) lru_cache does not lock: build one tile first so 8 threads do not all compute the same per-atmosphere cache at once.
 
+
+## [eevee] [render] [shader] Checking a world in EEVEE: no panoramas, horizon AA, groups cannot take images (2026-12-12)
+Met while verifying the sky-table world (own-sky-table Task 4). (1) An **EEVEE equirect panorama in background mode is not the world**:
+a bare Nishita world rendered 80 at the zenith where Cycles gives 5.3, flat in azimuth (the table world did the same). Check EEVEE
+with perspective cameras; those match the numpy lookup within about 1% away from the horizon. (2) EEVEE's film filter (about 1.5 px)
+blends the bright horizon into the first ground rows, so per-pixel relative errors there reach 10x; exclude a few rows around the
+horizon (or use Cycles with `filter_width = 0.01`) for numeric checks. (3) A **shader node group has no image input**, so a group that
+reads an image is tied to that image: the table lookup is one group per table (`SkyScape Sky Table Lookup <key>`). (4) The negative
+control "swap the two tiles fed to the blend" is invisible at sun 20 degrees (neighbouring tiles differ by about 1%); a check at sun
+0.5 degrees catches it (7-10% error).

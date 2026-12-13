@@ -65,74 +65,16 @@ def test_sun_aims_opposite_the_direction_vector(sun, az, el):
     assert travel.angle(-Vector(d)) == pytest.approx(0.0, abs=1e-4)
 
 
-def _ground_luminance(world, extra=None):
-    import os
-    import tempfile
-
-    import numpy as np
-
-    scene = bpy.data.scenes.new("ground")
-    scene.world = world
-    scene.render.engine = "CYCLES"
-    scene.cycles.samples = 16
-    scene.cycles.device = "CPU"
-    scene.cycles.use_denoising = False
-    scene.render.resolution_x = scene.render.resolution_y = 16
-    scene.render.resolution_percentage = 100
-    scene.render.image_settings.file_format = "OPEN_EXR"
-    scene.render.image_settings.color_depth = "32"
-    mesh = bpy.data.meshes.new("ground")
-    mesh.from_pydata([(-100, -100, 0), (100, -100, 0), (100, 100, 0), (-100, 100, 0)], [], [(0, 1, 2, 3)])
-    plane = bpy.data.objects.new("ground", mesh)
-    scene.collection.objects.link(plane)
-    cam_data = bpy.data.cameras.new("cam")
-    cam = bpy.data.objects.new("cam", cam_data)
-    cam.location = (0.0, 0.0, 50.0)
-    scene.collection.objects.link(cam)
-    scene.camera = cam
-    if extra is not None:
-        scene.collection.objects.link(extra)
-    path = os.path.join(tempfile.mkdtemp(prefix="skyscape_sun_"), "r.exr")
-    scene.render.filepath = path
-    try:
-        bpy.ops.render.render(write_still=True, scene=scene.name)
-        img = bpy.data.images.load(path)
-        px = np.empty(img.size[0] * img.size[1] * 4, dtype=np.float32)
-        img.pixels.foreach_get(px)
-        bpy.data.images.remove(img)
-        os.remove(path)
-    finally:
-        if extra is not None:
-            scene.collection.objects.unlink(extra)
-        bpy.data.scenes.remove(scene)
-        bpy.data.objects.remove(plane)
-        bpy.data.objects.remove(cam)
-        bpy.data.meshes.remove(mesh)
-        bpy.data.cameras.remove(cam_data)
-    return float(px.reshape(-1, 4)[:, :3].mean())
-
-
-def test_lamp_scale_matches_the_sky_sun_disc(sun):
-    """1000 W/m2 on the lamp lights a white ground like the Nishita sun disc at intensity 1 does (the scale's definition)."""
+def test_lamp_scale_matches_the_sky_sun_disc():
+    """1000 W/m2 on the lamp lights like the sky's sun disc at intensity 1 (the scale's definition): the disc's
+    irradiance at the zenith, centre radiance x solid angle x the mean of Blender's limb darkening over the disc
+    (1 - 0.6 / 3, the world shader draws the same darkening), equals ``SUN_ENERGY_PER_W_M2 x 1000`` within 10%."""
     from skyscape.sky.cloudmodel import build_sky_state
-    from skyscape.sky.world_nodes import build_world, update_world_time
+    from skyscape.sky.skymodel import SUN_SIZE_RAD, sun_disc_radiance
+    from skyscape.sky.world_nodes import LIMB_DARKENING, atmosphere_params
 
-    world = bpy.data.worlds.new("calibration world")
-    try:
-        build_world(world, build_sky_state(0.0, 1), "draft")
-        d = _dir(0.0, 45.0)
-        update_world_time(world, d, (0.0, 0.0, -1.0), ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)), {})
-        nodes = world.node_tree.nodes
-        nodes["SkyScape Atmosphere"].sun_disc = False
-        base = _ground_luminance(world)
-        nodes["SkyScape Atmosphere"].sun_disc = True
-        mask = nodes["SkyScape Sky No Disc"].inputs["Factor"]  # let the disc light the ground too
-        world.node_tree.links.remove(mask.links[0])
-        mask.default_value = 0.0
-        with_disc = _ground_luminance(world) - base
-        nodes["SkyScape Atmosphere"].sun_disc = False
-        apply_sun_light(sun, sun_light(45.0, 0.0), d, SunOverrides(strength_w_m2=1000.0, color_rgb=(1.0, 1.0, 1.0), angle_deg=0.53))
-        with_lamp = _ground_luminance(world, extra=sun) - base
-    finally:
-        bpy.data.worlds.remove(world)
-    assert with_lamp == pytest.approx(with_disc, rel=0.1)
+    params = atmosphere_params(build_sky_state(0.0, 1), "draft", 0.0)
+    radiance = sun_disc_radiance(params, math.pi / 2.0)
+    solid_angle = 2.0 * math.pi * (1.0 - math.cos(float(SUN_SIZE_RAD) / 2.0))
+    irradiance = sum(radiance) / 3.0 * solid_angle * (1.0 - LIMB_DARKENING / 3.0)
+    assert irradiance == pytest.approx(SUN_ENERGY_PER_W_M2 * 1000.0, rel=0.1)

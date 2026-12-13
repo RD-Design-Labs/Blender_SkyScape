@@ -14,10 +14,11 @@ from skyscape.astro.coords import horizontal_to_direction as hd
 from skyscape.sky.cloud_nodes import build_clouds, update_clouds_time
 from skyscape.sky.cloudmodel import CloudLayer, build_sky_state
 from skyscape.sky.lighting import sun_light
+from skyscape.sky.runtime import write_runtime
 from skyscape.sky.scene_setup import create_sky
 from skyscape.sky.shadow_plane import build_shadow_plane, update_shadow_plane
 from skyscape.sky.sun_light import SunOverrides, apply_sun_light
-from skyscape.sky.world_nodes import build_world, update_world_time
+from skyscape.sky.world_nodes import atmosphere_params, build_world, world_runtime
 
 IDENTITY = ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0))
 sc = bpy.context.scene
@@ -45,7 +46,7 @@ build_world(handle.world, state, "standard")
 build_clouds(handle.world, layers, "standard")
 build_shadow_plane(handle, layers, "standard")
 sun_dir = hd(235.0, 52.0)
-update_world_time(handle.world, sun_dir, (0.0, 0.0, -1.0), IDENTITY, {})
+write_runtime(handle.user_scene, world_runtime(sun_dir, (0.0, 0.0, -1.0), IDENTITY, {}, atmosphere_params(state, "standard", 0.0)))
 apply_sun_light(handle.sun, sun_light(52.0, 0.0), sun_dir, SunOverrides())
 for n in range(6):
     t = 15.0 * n
