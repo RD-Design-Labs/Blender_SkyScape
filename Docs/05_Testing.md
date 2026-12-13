@@ -164,3 +164,94 @@ masked by angle). Timelapse, frames 2-11: Standard 805 to ~640 ms, Draft 504 to 
 differs by 0, so that is real, not noise). Lamp turn (`scratch/probe10.py`, Standard): 321 to 355 ms whatever the shadow-plane noise Detail
 (5 to 0), constant alpha, one layer or the plane hidden, so the shadow plane is not a lever. Shadow look per Detail (Cycles, 400 m view):
 3 matches 5, 2 smooths edges, 1 and 0 change the shapes.
+
+## Own sky table: before (`main`) and after (`feature/own-sky-table`) (2026-12-13)
+
+Laptop, AMD Radeon (TM) Graphics (integrated), Blender 5.1.1, GUI Blender on fresh copies of `scratch/Tester_001_copy.blend`, Rendered
+viewport 1453 x 895 px, EEVEE. "Before" ran `main`'s own scripts in a `git worktree` of `main` (5c4125d) against its own copy of the
+scene; "after" ran the branch. Each number is one GUI run (two runs for the timelapse rows); about 1 run in 5 shows the known
+~70 s stall and is rerun, none did here.
+
+**Timelapse** (`scripts/benchmark_viewport.py -- 8 none,timelapse-draft,timelapse-standard`: Create Sky with the timelapse on, then
+`frame_set` + one redraw per frame, median of 8 frames after 3 warm-up; two runs each):
+
+| Row | before (ms/frame) | after, Task 7 (ms/frame) | change | after Task 7a + final fixes (ms/frame) |
+|---|---|---|---|---|
+| none (scene alone, no frame change) | 45 / 44 | 44 / 43 | same | 29 / 29 (p95 331 / 326) |
+| timelapse, Draft | 478 / 486 | 415 / 407 | -13 to -16% | 439 / 399 |
+| timelapse, Standard | 816 / 801 | 702 / 656 | -14 to -18% | 707 / 653 |
+
+**Frame split** (scratch `frame_split.py`, a `probe9.py`-style real timelapse, 12 frames, frames 2-11; mean ms, `frame_set` = Python incl. the
+frame handler, redraw = the Rendered redraw that follows):
+
+| Variant | before frame_set / redraw / total | after frame_set / redraw / total |
+|---|---|---|
+| no sky (the scene's own frame change) | 2 / 286 / 287 | 1 / 286 / 287 |
+| Draft | 62 / 412 / 474 | 49 / 300 / 349 |
+| Standard | 67 / 709 / 776 | 48 / 479 / 528 (after Task 7a + final fixes: 50 / 497 / 546; medians 51 / 576 / 633) |
+| Standard, lamp frozen | 61 / 645 / 706 | 50 / 478 / 528 |
+| Standard, no light-probe refresh | n/a | 50 / 465 / 515 |
+| Standard, cloud-shadow plane hidden | 59 / 462 / 521 | 51 / 304 / 355 |
+
+Frame-by-frame the redraw times have the same shape on both (the scene itself has heavy and light frames, 60 to 1300 ms); the branch is
+lower on every frame, by 110 to 370 ms (median about 210 ms) for Standard. The throttled light-probe refresh fired on 6 of 12 frames
+(about every 0.5 s, the sun moving more than 1 degree per frame) and costs about 13 ms on average over frames.
+
+**Component breakdown** (`-- 8 breakdown`, median ms per redraw; ORBIT = view turned a hair, sky unchanged; SUN / CLOUD = only that value moves):
+
+| Row | before | after |
+|---|---|---|
+| scene alone, orbit | 43 | 44 |
+| world, orbit (Draft): per-pixel cost of the sky | 42 | 43 |
+| world, sun move (Draft / Standard) | 181 / 253 | **45 / 46** |
+| world + clouds, orbit (Draft / Standard) | 218 / 341 | 226 / 344 |
+| world + clouds, cloud clock (Draft / Standard) | 281 / 479 | **49 / 50** |
+| world + shadow plane, cloud clock (Draft) | 464 | 470 |
+| world + shadow plane, Sun lamp turn (Draft) | 251 | 253 |
+| full sky, cloud clock (Draft / Standard) | 703 / 984 | 639 / 889 |
+
+**Sky table build inside Blender** (8 threads, `TABLE` lines of the benchmark): Draft (single scattering) 3.5 s cold, 3.3 s warm
+including the copy into the image; Standard/High (multiple scattering) 1.6 s cold, 1.3 s warm. Create Sky (Standard) took 3.0 s in all.
+
+Findings. (1) What the plan set out to remove is gone: moving the sun costs nothing over a redraw (45 ms instead of 181/253), and the
+cloud clock in the world costs nothing (49 ms instead of 281/479). (2) The lookup's 8 image reads per pixel are **not visible**: world
+orbit 43 ms against 42 for the Nishita node, the scene alone 44. (3) A Standard timelapse frame is still about 530 ms, not "well under
+200 ms": the scene's own frame change is about 290 ms of it, and the **cloud-shadow plane** is most of the rest (hidden: 355 ms, so
+the sky without the plane adds about 70 ms to the scene's frame): its material reads the cloud clock, so every frame re-renders the shadow
+maps (world + shadow plane, clock change: about 470 ms on both). That is unchanged by this rewrite and is the next lever (for example:
+update the plane's clock every N frames, or drop the plane on Draft). (4) Not measured:
+the RTX desktop; a timelapse with the probe refresh fired at a given rate in real playback (here the refreshes ran inside the frame loop).
+
+### Render sheets: `main` vs branch (2026-12-13)
+
+Same scripts, same settings and seed on both checkouts (Seattle, 21 June 2026; validation matrix condition 0.35 seed 7; panoramas
+condition 0.35 seed 7; twilight sheets clear sky, camera 15 degrees up towards the sun, exposure +3). Each sheet: `main` left or above,
+branch right or below, labelled. Numbers: `Docs/renders/own-sky-table/stats_*.json` (linear EXR ratios branch/main per channel, the
+luminance relative difference per pixel; display differences in 8-bit steps). **Looked at and measured by Claude only; the look is the
+owner's call.**
+
+**Important: the owner's test scene works in ACEScg.** `Tester_001.blend` has `bpy.data.colorspace.working_space = "ACEScg"` (view ACES
+2.0). The live Nishita node follows the working space; since Task 7a so does the sky table (see LessonsLearned `[color] A .blend can
+work in ACEScg` and `[color] [ocio] Working space`). So the sheets come in two sets. "After" is the branch after Task 7a (2026-12-13:
+working colour space, night fade below -12 deg, Cycles-style sun disc); the Task 7 branch numbers are in the Task 7a report.
+
+| Sheet (`Docs/renders/own-sky-table/`) | Engine | Branch vs main (after Task 7a) |
+|---|---|---|
+| `testscene_acescg_matrix_day_timelapse_exposure-1.png` (24 frames sunrise to sunset) | Cycles | mean 0.06, p99 1 (8-bit) |
+| `testscene_acescg_matrix_golden_and_blue_hour_exposure0.png` | Cycles | mean 0.14, p99 2 |
+| `testscene_acescg_matrix_conditions_0_25_50_75_100_exposure-1.png` | Cycles | mean 0.04, p99 1 |
+| `testscene_acescg_matrix_night_timelapse_exposure+5.png` | Cycles | mean 0.11, p99 1 |
+| `testscene_acescg_tiers_eevee.png` (Draft / Standard / High, sun 40) | EEVEE | mean 0.02 / 0.02 / 0.02, p99 1 / 1 / 1 |
+| `testscene_acescg_panoramas_standard.png` (sunrise, golden +3, blue -6, night -19) | Cycles | red/green/blue mean ratios: sunrise 0.995 / 0.996 / 0.997, golden 0.999 / 0.996 / 0.999, blue hour 1.000 / 0.999 / 0.999, night 1.000 / 1.000 / 1.000 |
+| `testscene_acescg_twilight_standard.png` (-4.5 / -6.25 / -7.5) | Cycles | per channel within 1.2%; pixel luminance mean 0.6-0.9%, p99 2.1-3.1% |
+| `testscene_acescg_twilight_draft.png` | Cycles | red 0.98 / 0.98 / 0.97, blue 0.98 / 0.95 / 0.94 (the R7 Draft twilight error, as in the Rec.709 file) |
+| `factory_rec709_panoramas_standard.png` (same shots in a factory-startup file, Linear Rec.709) | Cycles | sunrise 1.000 / 0.997 / 0.997 (the disc fix: red was 1.23), golden and blue hour within 0.5%, night 1.000 / 1.000 / 1.001 (was 1.04 / 1.29 / 2.18) |
+| `factory_rec709_twilight_standard.png` | Cycles | within 2.5% per channel (pixel luminance mean 0.6-0.8%, p99 2.3-3.4%); unchanged by Task 7a |
+| `factory_rec709_twilight_draft.png` (Ruling R7: the owner's decision) | Cycles | 2.0 / 3.5 / 6.6% mean per-pixel luminance error, p99 3.2 / 7.0 / 19.6%; branch 2-8% darker, bluest channel most; unchanged by Task 7a |
+
+Findings. (1) After Task 7a the branch matches main in both files on every sheet (display differences: p99 at most 3 steps in 8 bits,
+except the Draft twilight, which is Ruling R7's known error). (2) Task 7 found three regressions, fixed in Task 7a: the table ignored
+the working space (in ACEScg, blue hour red 0.47x); the night kept the -12 deg twilight (blue 2.2x); the sun disc at sunrise was one
+colour with no cut at the Earth's limb (summed 21-44% too bright). Real reference photos: none in the repo, so none are beside the
+sheets. Sheets made by scratch scripts (`t7_pano.py`, `t7_compose.py`, output-redirected copies of `render_validation_matrix.py` and
+`render_tier_compare.py`); scratch is not committed. The viewport benchmark was re-run after Task 7a and the final-review fixes (2026-12-13, same machine, method and scene copy; see the last column of the timelapse table and the Standard frame-split row): Draft 439 / 399 and Standard 707 / 653 ms per frame against 415 / 407 and 702 / 656 before 7a, so the about 25 scalar math nodes 7a added per pixel (disc ramp, night fade) and the alpha multiply are within the run-to-run spread; the frame split moved from 528 to 546 ms total (redraw 479 to 497 ms, the scene's own heavy frames dominate: redraws 83 to 1204 ms), the probe refresh fired on 7 of 12 frames. The "none" row read 29 ms this time (44 before) with a p95 above 300 ms: that is the scene alone with no frame change, unaffected by the add-on. Sky table build in the GUI run: Draft 3.45 s cold / 3.35 s warm, Standard 1.54 / 1.33 s; sky table build in background Blender 3.6 s Draft / 1.7 s Standard (Rec.709), 3.6 / 1.5 s (ACEScg).

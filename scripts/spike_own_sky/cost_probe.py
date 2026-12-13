@@ -1,4 +1,9 @@
-"""Spike (GUI): viewport cost per sun step, Nishita node edits vs table + attribute (+ optional world tag), test scene."""
+"""Spike (GUI): viewport cost per sun step, Nishita node edits vs table + attribute (+ optional world tag), test scene.
+
+Historical: kept as the record of the own-sky-table spike. Its Nishita baseline imports ``update_world_time`` and
+``update_clouds_time``, which the own-sky-table work removed, so that variant no longer runs on ``main``; the measurements
+it produced are in ``own-sky-table.md`` (``Docs/Ideas``, later ``Docs/Done``). Current numbers come from ``scripts/benchmark_viewport.py``.
+"""
 import math
 import os
 import sys

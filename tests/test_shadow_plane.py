@@ -15,6 +15,8 @@ bpy = pytest.importorskip("bpy")
 
 from mathutils import Vector  # isort: skip
 from skyscape.sky.scene_setup import create_sky, remove_sky  # isort: skip
+from skyscape.sky.cloud_nodes import clouds_runtime  # isort: skip
+from skyscape.sky.runtime import write_runtime  # isort: skip
 from skyscape.sky.shadow_plane import build_shadow_plane, update_shadow_plane  # isort: skip
 from skyscape.sky.sun_light import SunOverrides, apply_sun_light  # isort: skip
 
@@ -84,6 +86,12 @@ def rig():
         bpy.data.node_groups.remove(group)
 
 
+def _advance(handle, seconds, sun_direction):
+    """The per-frame path for the shadow: runtime values on the user scene, then the plane's location."""
+    write_runtime(handle.user_scene, {"sun_direction": sun_direction} | clouds_runtime(seconds, sun_direction))
+    update_shadow_plane(handle, seconds, sun_direction)
+
+
 def _render(scene):
     path = os.path.join(tempfile.mkdtemp(prefix="skyscape_shadow_"), "r.exr")
     scene.render.filepath = path
@@ -112,7 +120,7 @@ def test_plane_is_invisible_to_camera_but_casts_shadow(rig):
     d = _light(handle)
     layers = (_layer(),)
     build_shadow_plane(handle, layers, "draft")
-    update_shadow_plane(handle, 0.0, d)
+    _advance(handle, 0.0, d)
     ground = _render(scene)
     assert _contrast(ground) > 0.15  # sun-lit ground with shadow patches
     # The same ground without the shadow rays seeing the plane is uniformly lit.
@@ -150,11 +158,11 @@ def test_shadow_moves_with_the_wind_clock(rig):
     scene, handle, _cam = rig
     d = _light(handle, el=89.0)  # nearly overhead: the shadow lies straight below its cloud
     build_shadow_plane(handle, (_layer(wind=20.0, from_deg=270.0, coverage=0.5),), "draft")
-    update_shadow_plane(handle, 0.0, d)
+    _advance(handle, 0.0, d)
     a = _render(scene)
-    update_shadow_plane(handle, 10.0, d)  # 200 m east of where it was; the view is about 56 m wide
+    _advance(handle, 10.0, d)  # 200 m east of where it was; the view is about 56 m wide
     again = _render(scene)
-    update_shadow_plane(handle, 0.0, d)
+    _advance(handle, 0.0, d)
     back = _render(scene)
     assert np.abs(a - back).max() < 1e-4
     assert np.abs(a - again).mean() > 0.01 * a.mean()
@@ -166,9 +174,9 @@ def test_shadow_drifts_the_way_the_wind_blows(rig):
     cam.location = (0.0, 0.0, 1000.0)
     d = _light(handle, el=89.0)
     build_shadow_plane(handle, (_layer(wind=20.0, from_deg=270.0, coverage=0.5, altitude=1500.0),), "draft")
-    update_shadow_plane(handle, 0.0, d)
+    _advance(handle, 0.0, d)
     a = _render(scene)
-    update_shadow_plane(handle, 15.0, d)  # 300 m east
+    _advance(handle, 15.0, d)  # 300 m east
     b = _render(scene)
     dx, dy = _shift(a, b)
     assert dx > 0 and abs(dy) <= 1
@@ -180,12 +188,12 @@ def test_overcast_shadow_is_broad_and_dim(rig):
     cam.data.angle = math.radians(120.0)
     d = _light(handle, el=70.0, cover=0.0)
     build_shadow_plane(handle, (_layer(kind="stratocumulus", coverage=0.5, altitude=1500.0),), "draft")
-    update_shadow_plane(handle, 0.0, d)
+    _advance(handle, 0.0, d)
     broken_img = _render(scene)
     broken = _contrast(broken_img)
     d = _light(handle, el=70.0, cover=1.0)  # overcast: dim beam and a 60 degree wide sun
     build_shadow_plane(handle, (_layer(kind="stratus", coverage=1.0, altitude=800.0),), "draft")
-    update_shadow_plane(handle, 0.0, d)
+    _advance(handle, 0.0, d)
     overcast_img = _render(scene)
     assert overcast_img.mean() < 0.4 * broken_img.mean()  # dim
     assert _contrast(overcast_img) < 0.5 * broken  # broad: no hard patches
@@ -198,7 +206,7 @@ def test_plane_follows_camera_within_tolerance(rig):
     for pos in ((0.0, 0.0, 60.0), (1234.5, -987.0, 60.0), (-5000.0, 20000.0, 100.0)):
         cam.location = pos
         _scene.view_layers[0].update()
-        update_shadow_plane(handle, 0.0, up)
+        _advance(handle, 0.0, up)
         plane = handle.shadow_plane
         assert (plane.location.x, plane.location.y) == pytest.approx(pos[:2], abs=1e-3)
         assert plane.location.z == pytest.approx(1500.0)
@@ -206,7 +214,7 @@ def test_plane_follows_camera_within_tolerance(rig):
     cam.location = (100.0, 200.0, 60.0)
     _scene.view_layers[0].update()
     d = _dir(180.0, 45.0)
-    update_shadow_plane(handle, 0.0, d)
+    _advance(handle, 0.0, d)
     expected = Vector((100.0, 200.0)) + Vector((d[0], d[1])) / d[2] * (1500.0 - 60.0)
     assert (handle.shadow_plane.location.x, handle.shadow_plane.location.y) == pytest.approx(tuple(expected), abs=1e-3)
 
@@ -215,7 +223,7 @@ def test_no_shadow_layers_makes_a_clear_plane(rig):
     scene, handle, _cam = rig
     d = _light(handle)
     build_shadow_plane(handle, (_layer("cirrus", altitude=9000.0),), "draft")  # cirrus casts no shadow
-    update_shadow_plane(handle, 0.0, d)
+    _advance(handle, 0.0, d)
     assert _contrast(_render(scene)) < 0.02
 
 
@@ -251,9 +259,49 @@ def test_plane_is_64_km_and_keeps_the_camera_10_km_inside_at_low_sun(rig):
     build_shadow_plane(handle, (_layer(altitude=4000.0),), "draft")
     cam.location = (0.0, 0.0, 0.0)
     scene.view_layers[0].update()
-    update_shadow_plane(handle, 0.0, _dir(90.0, 3.0))
+    _advance(handle, 0.0, _dir(90.0, 3.0))
     plane = handle.shadow_plane
     scene.view_layers[0].update()
     assert tuple(plane.dimensions[:2]) == pytest.approx((64000.0, 64000.0), rel=1e-6)
     offset = math.hypot(plane.location.x, plane.location.y)
     assert 32000.0 - offset >= 10000.0 - 1e-3
+
+
+def test_shadow_still_lines_up_with_clouds_at_low_sun(rig):
+    """Sun 15 degrees up: an upper layer reached through the plane of a lower one (the shift (sx, sy, 0) * rise / sz, computed
+    in nodes from the runtime sun) throws the same ground shadow as that layer on a plane of its own at its altitude."""
+    scene, handle, cam = rig
+    cam.location = (0.0, 0.0, 500.0)
+    cam.data.angle = math.radians(120.0)
+    scene.view_layers[0].update()
+    d = _light(handle, el=15.0, az=200.0)
+    # A point sun: a penumbra widens with the occluder's distance, and a plane at 1500 m standing in for cloud at 3000 m
+    # throws a sharper one by design; the pattern's position is what this checks.
+    handle.sun.data.angle = 0.0
+    upper = _layer(coverage=0.5, altitude=3000.0, seed=9)
+    build_shadow_plane(handle, (upper,), "draft")  # the reference: the plane at the layer's own altitude
+    _advance(handle, 30.0, d)
+    alone = _render(scene)
+    assert _contrast(alone) > 0.1  # a patchy shadow, so a misplaced pattern would show
+    lower = _layer(coverage=0.0, altitude=1500.0, seed=2)  # casts nothing, but puts the plane at 1500 m
+    build_shadow_plane(handle, (lower, upper), "draft")
+    _advance(handle, 30.0, d)
+    assert handle.shadow_plane.location.z == pytest.approx(1500.0)
+    shifted = _render(scene)
+    diff, spread = float(np.abs(shifted - alone).mean()), float(np.abs(alone - alone.mean()).mean())
+    print(f"ALIGN diff {diff:.5f} spread {spread:.5f}")
+    assert diff < 0.1 * spread
+
+
+def test_shadow_layers_read_clock_and_sun_from_the_scene(rig):
+    """The material reads the runtime clock and sun: wind = (to_x, to_y, 0) x clock, the shift scales by rise_m, a build-time constant."""
+    _scene, handle, _cam = rig
+    build_shadow_plane(handle, (_layer(altitude=1500.0, wind=10.0, from_deg=270.0), _layer(altitude=2700.0)), "draft")
+    tree = handle.shadow_plane.data.materials[0].node_tree
+    attrs = sorted(n.attribute_name for n in tree.nodes if n.bl_idname == "ShaderNodeAttribute")
+    assert attrs == ["skyscape_rt_cloud_clock_s", "skyscape_rt_sun_direction"]
+    wind = tree.nodes["SkyScape Shadow Layer 0"].inputs["Wind Offset"].links[0].from_node
+    assert tuple(wind.inputs[0].default_value) == pytest.approx((10.0, 0.0, 0.0), abs=1e-5)
+    assert wind.inputs["Scale"].links[0].from_node.attribute_name == "skyscape_rt_cloud_clock_s"
+    rises = [tree.nodes[f"SkyScape Shadow Layer {i} Rise"].inputs[1].default_value for i in (0, 1)]
+    assert rises == pytest.approx([0.0, 1200.0])

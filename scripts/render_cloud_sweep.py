@@ -13,9 +13,10 @@ from mathutils import Vector
 
 from skyscape.astro.coords import horizontal_to_direction as hd
 from skyscape.constants import OWNED_PROP
-from skyscape.sky.cloud_nodes import build_clouds, update_clouds_time
+from skyscape.sky.cloud_nodes import build_clouds, clouds_runtime
 from skyscape.sky.cloudmodel import build_sky_state
-from skyscape.sky.world_nodes import build_world, update_world_time
+from skyscape.sky.runtime import write_runtime
+from skyscape.sky.world_nodes import atmosphere_params, build_world, world_runtime
 
 qualities = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else ["draft", "standard"]
 SUN_EL = float(os.environ.get("SKY_SUN_EL", "45"))
@@ -44,9 +45,9 @@ for quality in qualities:
         sc.world = world
         state = build_sky_state(cond, 5)
         build_world(world, state, quality)
-        update_world_time(world, SUN, (0.0, 0.0, -1.0), IDENTITY, {})
+        write_runtime(sc, world_runtime(SUN, (0.0, 0.0, -1.0), IDENTITY, {}, atmosphere_params(state, quality, 0.0)))
         build_clouds(world, state.layers, quality)
-        update_clouds_time(world, 1800.0, SUN)
+        write_runtime(sc, clouds_runtime(1800.0, SUN))
         sc.render.filepath = os.path.abspath(f"scratch/renders/clouds_{quality}_{cond:.2f}.png")
         print("FRAME", quality, cond, [layer.kind for layer in state.layers])
         bpy.ops.render.render(write_still=True)

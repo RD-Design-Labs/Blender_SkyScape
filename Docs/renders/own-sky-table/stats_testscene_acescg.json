@@ -1,0 +1,167 @@
+{
+ "matrix_day_timelapse_exposure-1": {
+  "mean_abs_8bit": 0.06,
+  "p99_8bit": 1.0,
+  "max_8bit": 24.0
+ },
+ "matrix_golden_and_blue_hour_exposure0": {
+  "mean_abs_8bit": 0.14,
+  "p99_8bit": 2.0,
+  "max_8bit": 13.0
+ },
+ "matrix_conditions_0_25_50_75_100_exposure-1": {
+  "mean_abs_8bit": 0.04,
+  "p99_8bit": 1.0,
+  "max_8bit": 11.0
+ },
+ "matrix_night_timelapse_exposure+5": {
+  "mean_abs_8bit": 0.11,
+  "p99_8bit": 1.0,
+  "max_8bit": 26.0
+ },
+ "tier_draft": {
+  "mean_abs_8bit": 0.02,
+  "p99_8bit": 1.0,
+  "max_8bit": 1.0
+ },
+ "tier_standard": {
+  "mean_abs_8bit": 0.02,
+  "p99_8bit": 1.0,
+  "max_8bit": 10.0
+ },
+ "tier_high": {
+  "mean_abs_8bit": 0.02,
+  "p99_8bit": 1.0,
+  "max_8bit": 10.0
+ },
+ "pano_sunrise": {
+  "mean_lum_ratio": 0.9959,
+  "mean_rgb_ratio": [
+   0.9951000213623047,
+   0.9961000084877014,
+   0.9972000122070312
+  ],
+  "rel_mean_pct": 0.46,
+  "rel_p99_pct": 1.07,
+  "mean_abs_8bit": 0.09,
+  "p99_8bit": 1.0,
+  "max_8bit": 23.0
+ },
+ "pano_golden": {
+  "mean_lum_ratio": 0.9972,
+  "mean_rgb_ratio": [
+   0.9988999962806702,
+   0.996399998664856,
+   0.9987999796867371
+  ],
+  "rel_mean_pct": 1.42,
+  "rel_p99_pct": 18.2,
+  "mean_abs_8bit": 0.04,
+  "p99_8bit": 1.0,
+  "max_8bit": 11.0
+ },
+ "pano_blue": {
+  "mean_lum_ratio": 0.9992,
+  "mean_rgb_ratio": [
+   0.9998000264167786,
+   0.9991999864578247,
+   0.9988999962806702
+  ],
+  "rel_mean_pct": 0.25,
+  "rel_p99_pct": 0.77,
+  "mean_abs_8bit": 0.06,
+  "p99_8bit": 1.0,
+  "max_8bit": 18.0
+ },
+ "pano_night": {
+  "mean_lum_ratio": 1.0001,
+  "mean_rgb_ratio": [
+   1.0,
+   1.000100016593933,
+   1.000499963760376
+  ],
+  "rel_mean_pct": 0.12,
+  "rel_p99_pct": 0.41,
+  "mean_abs_8bit": 0.02,
+  "p99_8bit": 1.0,
+  "max_8bit": 4.0
+ },
+ "twilight_draft_4.50": {
+  "mean_lum_ratio": 0.9822,
+  "mean_rgb_ratio": [
+   0.9832000136375427,
+   0.982200026512146,
+   0.977400004863739
+  ],
+  "rel_mean_pct": 1.94,
+  "rel_p99_pct": 3.21,
+  "mean_abs_8bit": 0.96,
+  "p99_8bit": 2.0,
+  "max_8bit": 3.0
+ },
+ "twilight_draft_6.25": {
+  "mean_lum_ratio": 0.9748,
+  "mean_rgb_ratio": [
+   0.9810000061988831,
+   0.9743000268936157,
+   0.9509999752044678
+  ],
+  "rel_mean_pct": 3.53,
+  "rel_p99_pct": 6.95,
+  "mean_abs_8bit": 1.29,
+  "p99_8bit": 4.0,
+  "max_8bit": 5.0
+ },
+ "twilight_draft_7.50": {
+  "mean_lum_ratio": 0.9652,
+  "mean_rgb_ratio": [
+   0.9743000268936157,
+   0.963699996471405,
+   0.935699999332428
+  ],
+  "rel_mean_pct": 6.31,
+  "rel_p99_pct": 18.49,
+  "mean_abs_8bit": 1.21,
+  "p99_8bit": 5.0,
+  "max_8bit": 6.0
+ },
+ "twilight_standard_4.50": {
+  "mean_lum_ratio": 0.9945,
+  "mean_rgb_ratio": [
+   0.9886000156402588,
+   0.9955999851226807,
+   0.9980999827384949
+  ],
+  "rel_mean_pct": 0.69,
+  "rel_p99_pct": 2.47,
+  "mean_abs_8bit": 0.33,
+  "p99_8bit": 1.0,
+  "max_8bit": 53.0
+ },
+ "twilight_standard_6.25": {
+  "mean_lum_ratio": 1.0019,
+  "mean_rgb_ratio": [
+   1.0010000467300415,
+   1.0025999546051025,
+   1.0
+  ],
+  "rel_mean_pct": 0.88,
+  "rel_p99_pct": 2.12,
+  "mean_abs_8bit": 0.49,
+  "p99_8bit": 3.0,
+  "max_8bit": 53.0
+ },
+ "twilight_standard_7.50": {
+  "mean_lum_ratio": 1.0002,
+  "mean_rgb_ratio": [
+   1.0018999576568604,
+   1.000499963760376,
+   0.9980000257492065
+  ],
+  "rel_mean_pct": 0.57,
+  "rel_p99_pct": 3.12,
+  "mean_abs_8bit": 0.32,
+  "p99_8bit": 2.0,
+  "max_8bit": 49.0
+ }
+}

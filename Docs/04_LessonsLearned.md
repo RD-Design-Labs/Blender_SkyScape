@@ -201,7 +201,7 @@ The low-accuracy Meeus sun puts equinoxes and solstices within 10 minutes of the
 ## [handlers] Frame handler, file reload, undo and cost (2026-12-11)
 Handlers must be `@persistent` or Blender drops them on file load; register by removing any earlier copy with the same name and module first, so a reload never
 doubles them. Generated images (the baked star map) come back blank from a saved file: `load_post` re-bakes by rebuilding every sky. `bpy.ops.ed.undo` has no
-context under `--background` (poll fails): `scripts/check_undo_gui.py` runs it in a GUI Blender (with `ed.undo_push` after the step, or redo has nothing to go to);
+context under `--background` (poll fails; no longer true in 5.0.1 and 5.1.1, see `[undo] [image]` below): `scripts/check_undo_gui.py` runs it in a GUI Blender (with `ed.undo_push` after the step, or redo has nothing to go to);
 result: undo removes the sky with no orphan, redo restores identical counts, one handler. COST: every `default_value` write into the 118-node world tree costs
 about 0.27 ms (Blender re-propagates the whole tree on each socket write; a 1-node tree is 0.01 ms), so about 40 writes a frame is about 15 ms. `set_value` skips
 unchanged writes; the rest (sun, moon, pole, celestial matrix, planet and cloud vectors written per axis) can shrink by holding vectors in RGB nodes (one write
@@ -256,7 +256,7 @@ far clip are added in background mode (Cycles is fine); not investigated. The in
 (frame 2 after the sky was built or its nodes changed), and never with `--log gpu.shader` or `--debug-gpu-shader-source` on: a timing race.
 
 ## [performance] Attribute-driven world values: what updates, what costs (2026-12-12)
-Spike for a table sky (`Docs/Ideas/own-sky-table.md`, `scripts/spike_own_sky/`). A View Layer Attribute reading a Scene custom
+Spike for a table sky (`Docs/Done/own-sky-table.md`, `scripts/spike_own_sky/`). A View Layer Attribute reading a Scene custom
 property: changing it re-renders the Rendered viewport for about 43 ms even with the full cloud graph, but the **world light probe
 does not re-bake**, and `scene.update_tag()` does not re-bake it either (and costs 358 ms); only `world.update_tag()` does. Any world
 update with the cloud graph costs about 330 ms whatever changed (probe 128: 362 ms, 1024: 762 ms): the cost is the code regeneration
@@ -264,3 +264,107 @@ of the 0.5 MB world shader, not the probe. In an **animation render**, a value s
 registered PropertyGroup property set from Python) does **not** reach the render unless the handler also calls `scene.update_tag()`;
 with it, frames match fresh stills exactly, world lighting included. Panorama bakes: never bilinear-blend across the horizon (sky about
 150, ground about 2: one row came out 7x too bright).
+
+## [color] [nishita] Porting the Nishita sky: Cycles' XYZ is D65, and the single-scattering texture is half a texel off (2026-12-12)
+`skyscape/sky/skymodel.py` (numpy port of `intern/sky`) against Cycles renders of a bare node (`scripts/make_sky_reference.py`).
+Three surprises. (1) Colour: Blender's OCIO `reference` role is "Linear CIE-XYZ E", but Cycles builds its XYZ-to-RGB matrix through the
+`aces_interchange` role (`intern/cycles/util/colorspace.cpp`), i.e. XYZ D65 -> the config's Linear Rec.709 matrix, with no E-to-D65
+adaptation. Adapting E to D65 put every channel 6-18% off (red low, blue high) at unchanged luminance; the plain D65 matrix matches the
+rendered sun disc to 0.13%. (2) `SKY_single_scattering_precompute_texture` stores row y at elevation pi/2 (y/128 - 1)^2 and column x at
+longitude 2 pi x/512 - pi, while the kernel reads texel centres ((y + 0.5), (x + 0.5)): everything is shifted half a texel, up to 0.7
+degrees near the zenith. Evaluating the model directly gave ~1% mean and ~5% p99 error (worst with a high sun); reproducing the texel grid
+gives 0.01%. The multiple-scattering texture uses texel centres, so it matches directly. (3) Cycles clamps negative channels after adding
+disc and sky, so with a reddened disc (sun 0.5 degrees) `disc_on - disc_off` is negative in blue: compare only channels that are > 0 with the
+disc on. Render trap: Blender's minimum render size is 4 x 4 (a 3 x 3 request silently renders 4 x 4); use 5 x 5 to have a centre pixel.
+
+## [performance] [numpy] Building the sky table fast: block shapes, not FLOPs, set the speed (2026-12-12)
+`skyscape/sky/skytable.py` builds 64 tiles of `sky_radiance` (Task 3 of the own-sky-table plan). Measured on numpy 1.26, Windows,
+12 threads. (1) Elementwise ops whose **last axis is tiny and broadcast** (`a[..., None] * nodes8`, `x * fx[..., None]` over 4
+channels) run 5-7x slower than the same op with that axis first; put small axes (quadrature nodes, wavelengths) first. (2) **BLAS is
+slow at skinny shapes**: `(8,) @ (8, N)` took 160 us where `einsum("j,jn->n")` took 19 us, `(21, 3) @ (3, N)` lost to einsum too;
+but `take(idx, axis=0)` of whole 4-float rows is ~5x faster than `take(idx, axis=1)` of a channel-first table. (3) **Threads only pay
+with big blocks**: numpy releases the GIL inside its loops, but blocks of 8192 cells gave 1.5x on 8 threads (Python overhead holds
+the GIL), 32768 cells gave 3.8x. Some ops do not scale at all in threads (small einsums, a Python loop of in-place ufuncs).
+(4) lru_cache does not lock: build one tile first so 8 threads do not all compute the same per-atmosphere cache at once.
+
+
+## [eevee] [render] [shader] Checking a world in EEVEE: no panoramas, horizon AA, groups cannot take images (2026-12-12)
+Met while verifying the sky-table world (own-sky-table Task 4). (1) An **EEVEE equirect panorama in background mode is not the world**:
+a bare Nishita world rendered 80 at the zenith where Cycles gives 5.3, flat in azimuth (the table world did the same). Check EEVEE
+with perspective cameras; those match the numpy lookup within about 1% away from the horizon. (2) EEVEE's film filter (about 1.5 px)
+blends the bright horizon into the first ground rows, so per-pixel relative errors there reach 10x; exclude a few rows around the
+horizon (or use Cycles with `filter_width = 0.01`) for numeric checks. (3) A **shader node group has no image input**, so a group that
+reads an image is tied to that image: the table lookup is one group per table (`SkyScape Sky Table Lookup <key>`). (4) The negative
+control "swap the two tiles fed to the blend" is invisible at sun 20 degrees (neighbouring tiles differ by about 1%); a check at sun
+0.5 degrees catches it (7-10% error).
+(5) **EEVEE's Linear image interpolation mipmaps** (Cycles never does). An atlas read whose coordinates jump between neighbouring
+pixels (the azimuth at the zenith) picks a coarse mip that mixes other tiles: a dark spot straight up (EEVEE/Cycles ratio down to
+0.0005). Fix: `Closest` reads at exact texel centres plus the bilinear in nodes (4 taps per tile); EEVEE then matches Cycles within
+0.1%. (6) A generated image's `as_pointer()` is not proof it still holds the pixels you wrote: after a file load the blank reloaded
+image can reuse the address. Store a probe texel value as an ID property (it survives the save) and compare.
+
+
+## [render] [handlers] [depsgraph] Animation renders and runtime custom properties: is_job_running is False in background, and any object write hides the bug (2026-12-13)
+Met in own-sky-table Task 6. (1) **`bpy.app.is_job_running("RENDER")` is False inside frame handlers of a background render**
+(`bpy.ops.render.render(animation=True)` from a script, and so `blender -b -a`): the render runs without a job. Printed per frame:
+False on every frame. A "tag only while a render job runs" check never fires there; `handlers.rendering()` also counts
+render_init against render_complete/render_cancel. (2) The spike's rule (a raw scene custom property written by a frame handler
+reaches an animation render only with `scene.update_tag()`) holds, but **any other depsgraph-tagging write in the same handler also
+carries the values**: the compass `rotation_euler` assignment (even to the same value), the lamp, the shadow plane location or a
+`world.update_tag()` each made the render follow without the scene tag; so did keyframed settings (the animated scene re-evaluates).
+A test of the scene tag must take all of those out (`test_animation_render_follows_the_sun[runtime_only]`), or its negative control
+stays green. (3) A test camera's default `clip_end` (100 m) hides a ground seen from hundreds of metres up: the render shows only the
+world, and shadow checks read "no shadow". Set `clip_end` for altitude shots.
+
+
+## [shadow-plane] [test] A shadow-alignment check must use a point sun: the penumbra shifts with the occluder distance (2026-12-13)
+Met in own-sky-table Task 5 (`test_shadow_still_lines_up_with_clouds_at_low_sun`). With the lamp's real angular size the alignment
+check failed (offset 0.47 against a spread of 2.09) on the old code and the new code alike: the shadow plane at 1500 m stands in
+for cloud at about 3000 m with one fixed shift along the central sun direction, so its penumbra is narrower and its soft edge sits
+differently than a real cloud's would. That is design behaviour, not a bug. Set `sun.data.angle = 0` in a test that checks the
+shadow's **position**; check softness separately, by eye.
+
+## [color] [nishita] A .blend can work in ACEScg: the Sky node follows the working space, a precomputed table does not (2026-12-13)
+Met in own-sky-table Task 7. Blender 5.x stores a **working colour space per file** (`bpy.data.colorspace.working_space`); the
+owner's test scene `Tester_001.blend` uses **ACEScg** (view ACES 2.0 sRGB). Cycles builds the Sky Texture's XYZ-to-RGB matrix for the
+file's working space, so the live Nishita node is right in any file. Until Task 7a the sky table held **linear Rec.709** values (the port used the
+Rec.709 matrix; fixed in Task 7a, see the next entry), and an image read as Non-Color is taken as working-space numbers unchanged: in an ACEScg file the sky comes out with
+green right and red/blue wrong. Measured with a bare node in that file (aerosol 1): sun -7.4 deg, view 40 deg up, model/node red 0.19,
+blue 1.12; sun 3 deg, view 5 deg up, red 1.25, blue 0.72. The reference tests did not catch it because they render in a fresh file
+(Linear Rec.709). Any precomputed colour (table, lamp colour) must be converted to the file's working space, and a test needs one
+render in a non-default working space.
+
+## [color] [ocio] [test] Working space: the D65 XYZ matrix from the bundled OCIO is Cycles' Sky matrix; dirty images block the switch (2026-12-13)
+Met in own-sky-table Task 7a. (1) **Blender's bundled `PyOpenColorIO` (2.5.0) can be imported from add-on code**, and
+`GetCurrentConfig()` is Blender's config, with the roles `cie_xyz_d65_interchange` ("Linear CIE-XYZ D65") and `aces_interchange`.
+`bpy.data.colorspace.working_space` ("Linear Rec.709", "Linear Rec.2020", "ACEScg") is read-only but is also an OCIO colour space
+name. The processor D65 XYZ to that name reproduces the Sky Texture node in an ACEScg file to 0.05% (the route through ACES2065-1
+gives the same matrix; the CIE-XYZ E route misses by 10%). `world_nodes.working_space_xyz_to_rgb` uses it, with Blender 5.1's three
+matrices as a fallback. (2) **`bpy.ops.wm.set_working_color_space(working_space=..., convert_colors=False)` changes it from a
+script, even in background mode**, but it returns `{'CANCELLED'}` with "Can't change working space with modified images, save them
+first" while any image is dirty, and **generated images whose pixels were set from Python (the sky table, the star map) are
+dirty**. A test must drop them first. **Saving does not help** (checked in the final fix wave, 5.1.1, background): after
+`save_as_mainfile`, a second `save_mainfile` and a reopen (the load handler refills the table and star map), both images are still
+dirty and the switch is still CANCELLED; a saved file cannot hold a generated image's pixels, so it never clears the flag. What works:
+**Remove Sky, switch the working space, Create Sky** (no dirty image left, the switch FINISHES, and the new sky is built in the new space).
+(3) The test runner (`run_tests.py`) passes only path arguments to pytest: `-k` and `-s` are dropped. Use node ids.
+
+## [nishita] [sun] Cycles' sun disc is a bottom-to-top ramp cut at the Earth's limb, not one colour (2026-12-13)
+Met in own-sky-table Task 7a. `kernel/svm/sky.h` (5.1) draws the disc as `mix(pixel_bottom, pixel_top, y) * limb_darkening` with
+`y = (view elevation - sun elevation) / sun_size + 0.5`, only where the view elevation is above `-earth_intersection_angle`, and adds
+the sky texture on top. A disc of one colour (the mean of the two pixels) with no cut had the right sum by day but at sunrise
+(sun -0.17 deg, 56 m) summed 21% (multiple) / 44% (single scattering) too high and peaked 23% low. Note the **Earth's limb at 56 m
+is 0.24 deg below the horizon**, so at altitude 0 a disc half below the horizon is cut in half, and at 56 m it shows a little more.
+
+## [undo] [image] [test] Undo brings a deleted generated image back blank; `ed.undo` runs in background Blender 5.x (2026-12-13)
+Met in the own-sky-table final fix wave (review I1). (1) **`bpy.ops.ed.undo_push`, `ed.undo` and `ed.redo` work under
+`blender -b` in 5.0.1 and 5.1.1** (FINISHED, data restored; a pytest test can drive them), unlike the 2026-12-11 note above. After
+an undo, every Python reference to an ID is stale: re-read `bpy.context.scene`. (2) **A generated image that a step deleted comes
+back from the undo step with no pixels**: it regenerates in its generated colour and is **not dirty**, while a generated image
+filled from Python is dirty. So `is_dirty` is a free first check for "pixels lost"; a probe texel stored as an ID property settles
+a clean image. Nothing runs `load_post` on undo: refill in `undo_post` / `redo_post` (persistent). (3) A lost float table that
+stores logs decodes to `exp(0) = 1`, a plausible white sky. Give the image `alpha=True`, `alpha_mode = "CHANNEL_PACKED"` and
+`generated_color` alpha 0 (set before the pixels: changing it regenerates the image), fill texels with alpha 1, multiply the
+lookup by one tap's alpha: lost reads black, filled renders bit-identically (Cycles and EEVEE, max difference 0.0). (4) Saving the
+file does not clear a generated image's dirty flag (see `[color] [ocio]`). (5) A camera at the origin of a factory-startup scene
+sits inside the default cube: a black render (a 1.3 KB EXR). Delete the default objects in scratch render scripts.

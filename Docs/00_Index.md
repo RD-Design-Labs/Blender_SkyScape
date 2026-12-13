@@ -10,7 +10,7 @@
 |------|------------|
 | `superpowers/specs/2026-12-11-skyscape-design.md` | Approved v1 design: goals, non-goals, anti-goals, decisions |
 | `superpowers/plans/2026-12-11-skyscape-implementation.md` | Task-by-task implementation plan |
-| `superpowers/plans/2026-12-12-own-sky-table.md` | Own sky table rewrite (Nishita port, attribute-driven time): awaiting the owner's review |
+| `superpowers/plans/2026-12-12-own-sky-table.md` | Own sky table rewrite (Nishita port, attribute-driven time): done, owner signed off the sheets 2026-12-13, merged to `main`; idea in `Done/own-sky-table.md`. Open owner decisions: Draft twilight (R7), shadow-plane frame time, packing the table |
 | `05_Testing.md` | How to run the tests, why the flags matter, and visual-check records (renders in `renders/task15/`) |
 | `04_LessonsLearned.md` | Tagged Blender surprises. grep by symptom or `[tag]` |
 | `Ideas/`, `ToDo/`, `Done/` | Idea conveyor (see the `idea` skill) |
@@ -21,7 +21,7 @@ skyscape/                 the extension (zip root for Blender Extensions)
   constants.py           OWNED_PROP, NAME_PREFIX, role and scene-mode names, owned_name(), pure Python
   timeline.py             frame to simulated UTC (linear time, linear shadow angle, dwell) and the linear wind clock, pure Python
   __init__.py             register/unregister (properties, operators, panels)
-  handlers.py             (bpy) persistent frame_change_post (timelapse or manual/keyframed time) and load_post (rebuild skies, re-bake star map) handlers, registered once
+  handlers.py             (bpy) persistent frame_change_post (timelapse or manual/keyframed time; tags the scene while rendering and skips the probe refresh then), load_post (rebuild skies, re-bake star map), undo_post/redo_post (refill a sky table an undo brought back blank) and render_init/complete/cancel (render-state count) handlers, registered once
   properties.py           (bpy) SkyScapeSettings on Scene.skyscape, update callbacks, quiet(), found_places; operators.py (bpy) create/remove sky, search, online, paste, map, event, randomize, timelapse; panels.py (bpy) sidebar: Place, Time (+Timelapse), Sky, Advanced (5 sub-panels)
   astro/                  pure-Python astronomy: timeutil.py (JD, delta T, sidereal), coords.py, sun.py (apparent sun, refraction),
                           solartime.py (equation of time, solar time), events.py (dawn to dusk, polar status),
@@ -32,12 +32,16 @@ skyscape/                 the extension (zip root for Blender Extensions)
   geo/                    tz.py (bundled IANA zones, DST resolution, offset labels), cities.py (offline GeoNames search, nearest),
                           online.py (optional Open-Meteo lookup, OnlineError), coords_text.py (paste parser)
   sky/                    scene_setup.py (bpy: create_sky, remove_sky, find_owned; tag-based ownership), lighting.py (air mass, spectral-band sun irradiance, CCT, kelvin_to_rgb, softness, diffuse share), pure Python
-                          world_nodes.py (bpy: build_world, update_world_time: one Nishita node, disc masked for non-camera rays, + night mix), night_nodes.py (bpy: star map bake, Milky Way, moon, planets),
-                          cloud_nodes.py (bpy: build_clouds, update_clouds_time; shared density group + a group per cloud kind),
-                          sun_light.py (bpy: apply_sun_light, SunOverrides, SUN_ENERGY_PER_W_M2 calibration), shadow_plane.py (bpy: build/update the cloud-shadow plane)
+                          world_nodes.py (bpy: build_world, world_runtime, table_image, atmosphere_params, working_space_xyz_to_rgb (D65 XYZ to the file's working space via the bundled OCIO; prints a SkyScape: line on a fallback), table_is_filled/world_table: sky table lookup group per atmosphere and working space, camera-only sun disc drawn like Cycles (bottom-top ramp, Earth-limb cut), + night mix; per-frame values from runtime attributes), night_nodes.py (bpy: star map bake, Milky Way, moon, planets),
+                          cloud_nodes.py (bpy: build_clouds, clouds_runtime; shared density group + a group per cloud kind; cloud clock and colours from runtime attributes),
+                          sun_light.py (bpy: apply_sun_light, SunOverrides, SUN_ENERGY_PER_W_M2 calibration), shadow_plane.py (bpy: build/update the cloud-shadow plane; its material reads the runtime cloud clock)
+                          runtime.py (bpy: per-frame values as raw custom properties scene["skyscape_rt_<field>"]: FIELDS, write_runtime (only changed values), clear_runtime, runtime_socket = a View Layer Attribute node; moving through time edits no node)
+                          probe_refresh.py (throttled world light-probe refresh: should_refresh pure, note_sun with one bpy.app.timers callback per world)
                           night_math.py (night factor, star brightness and colour, pure), nodebuilder.py (tagged node helper)
                           driver.py (bpy: settings to sky: moment_utc, compute_frame, update_sky_time, build_sky, events, timelapse_spec, readouts)
                           cloudmodel.py (Sky Condition to layers, seeded, locks, effective_cloud_cover), pure Python
+                          skymodel.py (numpy port of Blender 5.1's Nishita sky, both types: sky_radiance, sun_disc_edges, sun_disc_radiance; colours in AtmosphereParams.xyz_to_rgb, the working space; pure, no bpy)
+                          skytable.py (the sky table: 8x8 tiles of 256x128 ln-radiance per sun elevation -12..90, faded by a fixed rate per degree below -12 (below_fade_per_deg), build_table, lookup = the shader's reference (times the table alpha: a blank table reads black), table_key incl. the working-space matrix, version 3; pure, no bpy)
   data/zoneinfo/          compiled IANA zone files (VERSION inside), built by scripts/bundle_zoneinfo.py
   data/cities.csv.gz      6,369 GeoNames cities (100k+ people and capitals), built by scripts/build_city_db.py
   data/stars.bin          9,096 Yale BSC stars (float32 ra, dec, V, B-V), built by scripts/build_star_catalog.py
@@ -47,8 +51,9 @@ skyscape/                 the extension (zip root for Blender Extensions)
 tests/                    one test file per skyscape/ module, flat
 scripts/make_astro_reference.py  dev-only reference generator (PyEphem) for tests/data/*.json
 scripts/bundle_zoneinfo.py        dev-only: copies tzdata zone files into skyscape/data/zoneinfo/
-scripts/benchmark_viewport.py  dev-only: viewport frame time per quality tier, `breakdown` (per component) and `timelapse-<tier>` (real frame handler) modes (GUI Blender, copy of a scene); render_tier_compare.py renders the tiers side by side
-scripts/spike_own_sky/          dev-only spike: Nishita baked into a sky table read with an attribute-driven sun (look, viewport cost, render behaviour); see Docs/Ideas/own-sky-table.md
+scripts/benchmark_viewport.py  dev-only: sky table build time (TABLE lines), viewport frame time per quality tier, `breakdown` (per component) and `timelapse-<tier>` (real frame handler) modes (GUI Blender, copy of a scene); render_tier_compare.py renders the tiers side by side
+scripts/make_sky_reference.py   dev-only: Cycles renders of a bare Nishita node -> tests/data/nishita_reference.json (background Blender)
+scripts/spike_own_sky/          dev-only spike: Nishita baked into a sky table read with an attribute-driven sun (look, viewport cost, render behaviour); see Docs/Done/own-sky-table.md (historical: cost_probe.py's Nishita variant no longer runs)
 scripts/make_validation_reference.py  dev-only: fresh PyEphem + USNO reference for tests/data/validation_reference.json
 scripts/validate_light_curve.py, render_validation_matrix.py, safety_check.py  dev-only Task 21 checks (see Docs/Done/validation-report.md)
 scripts/smoke_installed.py  dev-only: smoke path against the installed extension zip in a clean profile

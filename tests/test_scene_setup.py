@@ -365,3 +365,17 @@ def test_remove_after_the_user_renamed_the_scene_leaves_nothing_behind(user_file
     remove_sky(bpy.context)
     assert owned_datablocks() == []
     assert counts() == before_counts
+
+
+def test_remove_sky_clears_runtime_values(user_file):
+    """Remove deletes every ``skyscape_rt_*`` key from the user's scene and nothing else of theirs."""
+    from skyscape.sky.runtime import PREFIX, write_runtime
+
+    scene = bpy.context.scene
+    scene["skyscape_note"] = "mine"  # the add-on's prefix without the runtime part: the user's, kept
+    create_sky(bpy.context)
+    write_runtime(scene, {"sun_direction": (0.0, 0.6, 0.8), "cloud_clock_s": 12.0})
+    assert any(k.startswith(PREFIX) for k, _ in scene.items())
+    remove_sky(bpy.context)
+    assert [k for k, _ in scene.items() if k.startswith(PREFIX)] == []
+    assert scene["skyscape_note"] == "mine"

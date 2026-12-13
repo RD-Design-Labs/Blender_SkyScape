@@ -21,6 +21,17 @@ Download the extension zip (or build it, see below), then in Blender: Edit > Pre
 
 SkyScape outputs physical light and does no exposure: set your camera or view exposure yourself.
 
+## Sharing files and render farms
+The sky is computed by SkyScape when a file opens; the computed sky is not stored in the .blend. **Whoever opens or renders the
+file (a collaborator, a render farm) needs SkyScape installed and enabled**, or the sky renders black and does not follow the
+timeline. The same goes for a SkyScape scene appended or linked from another file: press
+**Update Sky** once after bringing it in.
+
+## Changing the working colour space
+Blender refuses to change a file's working colour space (Render Properties > Color Management) while the file has a SkyScape sky:
+SkyScape's computed images count as modified images, and saving the file does not change that. To switch: **Remove Sky**, change
+the working space, then **Create Sky** again (your settings are kept); the new sky is computed in the new working space.
+
 ## Build from source
 ```
 blender --command extension build --source-dir skyscape --output-dir dist
@@ -49,6 +60,12 @@ Everything below ships inside the add-on (about 0.5 MB of data); nothing is down
   `skyscape/data/zoneinfo/`.
 - **Online city lookup (optional, off unless you press the button):** [Open-Meteo geocoding API](https://open-meteo.com/en/docs/geocoding-api)
   (data from GeoNames, CC BY 4.0). Only the text you typed is sent.
+- **Sky model:** `skyscape/sky/skymodel.py` is a numpy port of Blender's Nishita sky (Blender 5.1, `blender-v5.1-release`, read on
+  projects.blender.org): `intern/sky/source/sky_single_scattering.cpp` (Apache-2.0; the 2020 "Nishita improved" model),
+  `intern/sky/source/sky_multiple_scattering.cpp` (MIT, Fernando García Liñán, 2022), `intern/sky/source/sky_math.h`, and the
+  Cycles parts that read the sky (`intern/cycles/kernel/svm/sky.h`, `intern/cycles/scene/shader_nodes.cpp`, `scene/image_sky.cpp`,
+  `util/colorspace.cpp`; Apache-2.0). Credit: the Blender Foundation and contributors. Both licences are compatible with SkyScape's
+  GPL-3.0-or-later; the module docstring lists exactly what was ported.
 - **Astronomy:** the algorithms are from Jean Meeus, *Astronomical Algorithms*; tests are checked against PyEphem and the US Naval Observatory (dev only, not shipped).
 
 ## Development

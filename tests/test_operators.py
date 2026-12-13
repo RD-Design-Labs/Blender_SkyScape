@@ -161,12 +161,12 @@ def test_changing_time_updates_sun_and_world_without_rebuilding_nodes(ui_scene):
     tree = handle.world.node_tree
     nodes_before = {n.name: n.as_pointer() for n in tree.nodes}
     sun_before = tuple(handle.sun.rotation_quaternion)
-    sky_before = tree.nodes["SkyScape Atmosphere"].sun_elevation
+    sky_before = tuple(ui_scene["skyscape_rt_sun_direction"])
     s = ui_scene.skyscape
     s.hour12, s.meridiem = 6, "PM"
     assert {n.name: n.as_pointer() for n in tree.nodes} == nodes_before
     assert tuple(handle.sun.rotation_quaternion) != sun_before
-    assert tree.nodes["SkyScape Atmosphere"].sun_elevation != sky_before
+    assert tuple(ui_scene["skyscape_rt_sun_direction"]) != sky_before  # the world reads the sun from the scene
 
 
 def test_operators_use_the_users_settings_when_the_sky_scene_is_active(ui_scene):

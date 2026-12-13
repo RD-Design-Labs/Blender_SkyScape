@@ -13,8 +13,10 @@ from skyscape.sky.cloudmodel import CloudKind, CloudLayer, build_sky_state
 
 bpy = pytest.importorskip("bpy")
 
-from skyscape.sky.cloud_nodes import build_clouds, update_clouds_time  # isort: skip
-from skyscape.sky.world_nodes import build_world, update_world_time  # isort: skip
+from skyscape.sky.cloud_nodes import EVOLUTION_SECONDS, SUN_GAIN, build_clouds, clouds_runtime  # isort: skip
+from skyscape.sky.lighting import sun_light  # isort: skip
+from skyscape.sky.runtime import write_runtime  # isort: skip
+from skyscape.sky.world_nodes import atmosphere_params, build_world, world_runtime  # isort: skip
 
 pytestmark = pytest.mark.blender
 
@@ -22,6 +24,7 @@ KINDS = get_args(CloudKind)
 STATE = build_sky_state(0.0, 1)
 IDENTITY = ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0))
 SUN = (0.0, 0.6, 0.8)  # 53 degrees up, toward north
+WORLD_VALUES = world_runtime(SUN, (0.0, 0.0, -1.0), IDENTITY, {}, atmosphere_params(STATE, "draft", 0.0))
 
 
 def _layer(kind="cumulus", coverage=0.5, wind=10.0, from_deg=270.0, altitude=1500.0, seed=11):
@@ -33,17 +36,17 @@ def world():
     w = bpy.data.worlds.new("cloud test world")
     w[OWNED_PROP] = True
     build_world(w, STATE, "draft")
-    update_world_time(w, SUN, (0.0, 0.0, -1.0), IDENTITY, {})
     yield w
     bpy.data.worlds.remove(w)
     for group in [g for g in bpy.data.node_groups if g.get(OWNED_PROP)]:
         bpy.data.node_groups.remove(group)
 
 
-def _render_zenith(world, size=24, samples=4, fov_deg=60.0):
-    """Cycles render of the sky straight up. Camera right is world +X, image up is world -Y."""
+def _render_zenith(world, size=24, samples=4, fov_deg=60.0, seconds=0.0):
+    """Cycles render of the sky straight up at cloud clock ``seconds``. Camera right is world +X, image up is world -Y."""
     scene = bpy.data.scenes.new("cloud render")
     scene.world = world
+    write_runtime(scene, WORLD_VALUES | clouds_runtime(seconds, SUN))  # the world reads the moment from the scene that renders
     scene.render.engine = "CYCLES"
     scene.cycles.samples = samples
     scene.cycles.device = "CPU"
@@ -110,11 +113,9 @@ def test_quality_tiers_change_sample_count_only(world):
 
 def test_time_advance_moves_the_pattern(world):
     build_clouds(world, (_layer(),), "draft")
-    update_clouds_time(world, 0.0, SUN)
-    t0 = _render_zenith(world)
-    again = _render_zenith(world)
-    update_clouds_time(world, 3600.0, SUN)
-    later = _render_zenith(world)
+    t0 = _render_zenith(world, seconds=0.0)
+    again = _render_zenith(world, seconds=0.0)
+    later = _render_zenith(world, seconds=3600.0)
     assert np.abs(t0 - again).max() < 1e-6
     assert np.abs(t0 - later).mean() > 0.02 * max(t0.mean(), 1e-6)
 
@@ -134,10 +135,8 @@ def test_wind_direction_moves_pattern_the_right_way(world, from_deg, expect):
     """Wind from the west moves clouds east (+X, image right); from the south moves them north (+Y, image up)."""
     clear = _render_zenith(world, size=48, fov_deg=110.0)
     build_clouds(world, (_layer(coverage=0.45, wind=25.0, from_deg=from_deg, altitude=1000.0),), "draft")
-    update_clouds_time(world, 0.0, SUN)
-    a = _render_zenith(world, size=48, fov_deg=110.0) - clear  # the clouds alone, without the sky gradient
-    update_clouds_time(world, 20.0, SUN)  # 500 m of drift over a view about 2900 m wide
-    b = _render_zenith(world, size=48, fov_deg=110.0) - clear
+    a = _render_zenith(world, size=48, fov_deg=110.0, seconds=0.0) - clear  # the clouds alone, without the sky gradient
+    b = _render_zenith(world, size=48, fov_deg=110.0, seconds=20.0) - clear  # 500 m of drift over a view about 2900 m wide
     dx, dy_image = _shift(a, b)
     # Camera right = +X, image up = world -Y and row 0 is the top, so a +Y (north) move is a +row move.
     east, north = dx, dy_image
@@ -151,8 +150,7 @@ def test_wind_direction_moves_pattern_the_right_way(world, from_deg, expect):
 def test_coverage_zero_is_clear_sky(world):
     clear = _render_zenith(world)
     build_clouds(world, (_layer(coverage=0.0),), "standard")
-    update_clouds_time(world, 500.0, SUN)
-    zero = _render_zenith(world)
+    zero = _render_zenith(world, seconds=500.0)
     assert abs(zero.mean() - clear.mean()) < 0.01 * clear.mean()
     assert np.abs(zero - clear).max() < 0.01 * clear.max()
 
@@ -160,7 +158,6 @@ def test_coverage_zero_is_clear_sky(world):
 def test_overcast_is_much_darker_than_clear_and_clouds_are_visible(world):
     clear = _render_zenith(world)
     build_clouds(world, (_layer("stratus", coverage=1.0, altitude=800.0),), "standard")
-    update_clouds_time(world, 0.0, SUN)
     deck = _render_zenith(world)
     assert abs(deck.mean() - clear.mean()) > 0.05 * clear.mean()
 
@@ -182,10 +179,8 @@ def test_density_group_is_shared_with_shadow_plane(world):
 
 def test_evolution_alone_changes_the_pattern_without_wind(world):
     build_clouds(world, (_layer(wind=0.0, coverage=0.5),), "draft")
-    update_clouds_time(world, 0.0, SUN)
-    t0 = _render_zenith(world, size=32, fov_deg=100.0)
-    update_clouds_time(world, 5400.0, SUN)
-    later = _render_zenith(world, size=32, fov_deg=100.0)
+    t0 = _render_zenith(world, size=32, fov_deg=100.0, seconds=0.0)
+    later = _render_zenith(world, size=32, fov_deg=100.0, seconds=5400.0)
     assert np.abs(t0 - later).mean() > 0.02 * t0.mean()
 
 
@@ -203,4 +198,138 @@ def test_cloud_ambient_takes_the_sky_without_the_sun_disc(world):
     """Shaded cloud is tinted by the sky colour in its direction; a cloud in front of the sun must not pick up the disc."""
     build_clouds(world, (_layer(),), "draft")
     link = world.node_tree.nodes[owned_name("Cloud Ambient From Sky")].inputs[0].links[0]
-    assert link.from_node.name == owned_name("Sky No Disc")
+    assert link.from_node.name == owned_name("Sky Colour")
+    assert link.from_socket.name == "Colour"  # the table lookup's output: the sky without the disc
+
+
+def test_clouds_runtime_gives_the_clock_and_the_old_sun_colour():
+    """The colour is what the per-frame node write used to set: beam (W/m2 / 1000, capped at 1.2) x SUN_GAIN x the sun's rgb."""
+    values = clouds_runtime(1234.5, SUN)
+    assert set(values) == {"cloud_clock_s", "cloud_sun_rgb"}
+    assert values["cloud_clock_s"] == 1234.5
+    light = sun_light(math.degrees(math.asin(SUN[2])), 0.0)
+    beam = min(light.irradiance_w_m2 / 1000.0, 1.2) * SUN_GAIN
+    assert values["cloud_sun_rgb"] == pytest.approx(tuple(c * beam for c in light.rgb), rel=1e-12)
+    below = clouds_runtime(0.0, (0.0, 0.9, -0.43589))
+    assert len(below["cloud_sun_rgb"]) == 3
+
+
+def _feeder(socket):
+    links = socket.links
+    assert len(links) == 1, socket.name
+    return links[0].from_node
+
+
+def test_layers_read_the_clock_and_sun_from_the_scene(world):
+    """Wind offset = (to_x, to_y, 0) x cloud_clock_s, evolution = cloud_clock_s / EVOLUTION_SECONDS; sun from the runtime values."""
+    build_clouds(world, (_layer(wind=10.0, from_deg=270.0), _layer("altocumulus", wind=8.0, from_deg=180.0, altitude=4000.0)), "draft")
+    nodes = world.node_tree.nodes
+    clock = nodes[owned_name("RT cloud_clock_s")]
+    assert clock.attribute_type == "VIEW_LAYER" and clock.attribute_name == "skyscape_rt_cloud_clock_s"
+    expected_to = {0: (10.0, 0.0), 1: (0.0, 8.0)}  # from the west moves east; from the south moves north
+    for idx, (to_x, to_y) in expected_to.items():
+        layer = nodes[owned_name(f"Cloud Layer {idx}")]
+        wind = _feeder(layer.inputs["Wind Offset"])
+        assert wind.operation == "SCALE"
+        assert tuple(wind.inputs[0].default_value) == pytest.approx((to_x, to_y, 0.0), abs=1e-5)
+        assert _feeder(wind.inputs["Scale"]) == clock
+        evo = _feeder(layer.inputs["Evolution"])
+        assert evo.operation == "DIVIDE" and _feeder(evo.inputs[0]) == clock
+        assert evo.inputs[1].default_value == pytest.approx(EVOLUTION_SECONDS)
+        assert _feeder(layer.inputs["Sun Direction"]).attribute_name == "skyscape_rt_sun_direction"
+        assert _feeder(layer.inputs["Sun Colour"]).attribute_name == "skyscape_rt_cloud_sun_rgb"
+    attrs = [n.attribute_name for n in nodes if n.bl_idname == "ShaderNodeAttribute"]
+    assert len(attrs) == len(set(attrs))  # one attribute node per field: the world's sun_direction is shared
+
+
+# ---------------------------------------------------------------- the per-frame path edits no node
+
+
+def _simple_props(struct, skip=("rna_type",)):
+    out = []
+    for prop in struct.bl_rna.properties:
+        name = prop.identifier
+        if name in skip or name in ("inputs", "outputs", "internal_links", "dimensions", "select", "show_options"):
+            continue
+        try:
+            value = getattr(struct, name)
+        except AttributeError:
+            continue
+        if prop.type in ("BOOLEAN", "INT", "FLOAT", "STRING", "ENUM"):
+            out.append((name, tuple(value) if hasattr(value, "__len__") and not isinstance(value, str | set) else value))
+        elif prop.type == "POINTER" and value is not None:
+            if isinstance(value, bpy.types.ID):
+                out.append((name, value.name))
+            elif name not in ("parent", "bl_rna"):
+                out.append((name, _simple_props(value)))  # sub-structs such as texture_mapping / color_mapping
+    return tuple(out)
+
+
+def _socket_state(socket):
+    value = getattr(socket, "default_value", None)
+    if value is not None and hasattr(value, "__len__") and not isinstance(value, str):
+        value = tuple(value)
+    return (socket.identifier, value, socket.hide, socket.enabled)
+
+
+def _tree_snapshot(tree, seen=None):
+    """Everything a per-frame write could change in a node tree (and the node groups it uses): nodes, their
+    properties, custom properties, input and output socket values (Value / RGB nodes keep theirs on outputs), links."""
+    seen = set() if seen is None else seen
+    seen.add(tree.name)
+    nodes = [
+        (
+            node.name, node.bl_idname, _simple_props(node), tuple(sorted((k, repr(v)) for k, v in node.items())),
+            tuple(_socket_state(s) for s in node.inputs), tuple(_socket_state(s) for s in node.outputs),
+        )
+        for node in sorted(tree.nodes, key=lambda n: n.name)
+    ]
+    links = sorted((lk.from_node.name, lk.from_socket.identifier, lk.to_node.name, lk.to_socket.identifier) for lk in tree.links)
+    groups = []
+    for node in tree.nodes:
+        sub = getattr(node, "node_tree", None)
+        if sub is not None and sub.name not in seen:
+            groups.append((sub.name, _tree_snapshot(sub, seen)))
+    return (tuple(nodes), tuple(links), tuple(sorted(groups, key=lambda g: g[0])))
+
+
+def test_cloud_time_edits_no_node_through_runtime_values(world):
+    """Two clocks written as runtime values leave the world tree untouched (nodes, sockets, groups)."""
+    build_clouds(world, (_layer(), _layer("altocumulus", altitude=4000.0)), "draft")
+    scene = bpy.data.scenes.new("no node edits")
+    try:
+        scene.world = world
+        write_runtime(scene, WORLD_VALUES | clouds_runtime(0.0, SUN))
+        before = _tree_snapshot(world.node_tree)
+        write_runtime(scene, WORLD_VALUES | clouds_runtime(7200.0, (0.6, 0.0, 0.8)))
+        assert scene["skyscape_rt_cloud_clock_s"] == 7200.0
+        assert _tree_snapshot(world.node_tree) == before
+    finally:
+        bpy.data.scenes.remove(scene)
+
+
+def test_cloud_time_edits_no_node(ui_scene):
+    """The whole per-frame path (driver.update_sky_time) at two different moments edits neither the world tree nor the
+    shadow material; only the scene's runtime values, the lamp and the plane's location change."""
+    from datetime import UTC, datetime
+
+    from skyscape.sky import driver
+    from skyscape.sky.scene_setup import find_owned
+
+    s = ui_scene.skyscape
+    s.condition = 0.6
+    bpy.ops.skyscape.create_sky()
+    handle = find_owned(bpy.context)
+    assert any(n.name.startswith(owned_name("Cloud Layer ")) for n in handle.world.node_tree.nodes)
+    shadow = handle.shadow_plane.data.materials[0].node_tree
+    assert any(n.name.startswith(owned_name("Shadow Layer ")) for n in shadow.nodes), "no shadow-casting layer: the check would be empty"
+
+    driver.update_sky_time(handle, s, utc=datetime(2026, 6, 21, 8, 0, tzinfo=UTC), simulated_seconds=100.0)
+    world_before, shadow_before = _tree_snapshot(handle.world.node_tree), _tree_snapshot(shadow)
+    clock_before = ui_scene["skyscape_rt_cloud_clock_s"]
+    plane_before = tuple(handle.shadow_plane.location)
+    driver.update_sky_time(handle, s, utc=datetime(2026, 6, 21, 15, 30, tzinfo=UTC), simulated_seconds=9000.0)
+    assert ui_scene["skyscape_rt_cloud_clock_s"] != clock_before  # time did move
+    assert tuple(handle.shadow_plane.location) != plane_before  # the plane follows the sun
+    assert _tree_snapshot(handle.world.node_tree) == world_before
+    assert _tree_snapshot(shadow) == shadow_before
