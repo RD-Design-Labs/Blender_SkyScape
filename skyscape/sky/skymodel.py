@@ -418,9 +418,13 @@ def _ms_sky_xyz(params: AtmosphereParams, sun_elevation_rad: float, elev: np.nda
     ue, inv = np.unique(elev, return_inverse=True)
     se, ce = np.sin(ue), np.cos(ue)
     origin = np.array([0.0, 0.0, r0])
-    ray0 = np.stack([ce, np.zeros_like(ce), se], axis=-1)  # distances depend on the elevation only
-    atmos = _ray_sphere(origin, ray0, _MS_ATMOSPHERE_RADIUS)
-    ground = _ray_sphere(origin, ray0, _MS_EARTH_RADIUS)
+    # Distances depend on the elevation only. They are computed in float32 like Blender: near the ground,
+    # |origin|^2 - radius^2 cancels badly (r0 = 6371.001 km at the 1 m minimum altitude: 12.0 instead of 12.74 in float32),
+    # which makes Blender's ground about 6% darker at altitude 0; float64 would not reproduce the node.
+    ray0 = np.stack([ce, np.zeros_like(ce), se], axis=-1).astype(np.float32)
+    origin32 = origin.astype(np.float32)
+    atmos = _ray_sphere(origin32, ray0, np.float32(_MS_ATMOSPHERE_RADIUS)).astype(float)
+    ground = _ray_sphere(origin32, ray0, np.float32(_MS_EARTH_RADIUS)).astype(float)
     dt = np.where(ground < 0.0, atmos, ground) / _MS_IN_SCATTERING_STEPS  # (m,)
     t = (np.arange(_MS_IN_SCATTERING_STEPS) + 0.5) * dt[:, None]  # (m, steps)
     dist = np.sqrt(r0 * r0 + 2.0 * r0 * se[:, None] * t + t * t)
