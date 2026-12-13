@@ -32,7 +32,7 @@ skyscape/                 the extension (zip root for Blender Extensions)
   geo/                    tz.py (bundled IANA zones, DST resolution, offset labels), cities.py (offline GeoNames search, nearest),
                           online.py (optional Open-Meteo lookup, OnlineError), coords_text.py (paste parser)
   sky/                    scene_setup.py (bpy: create_sky, remove_sky, find_owned; tag-based ownership), lighting.py (air mass, spectral-band sun irradiance, CCT, kelvin_to_rgb, softness, diffuse share), pure Python
-                          world_nodes.py (bpy: build_world, world_runtime, table_image, atmosphere_params: sky table lookup group per atmosphere, camera-only sun disc, + night mix; per-frame values from runtime attributes), night_nodes.py (bpy: star map bake, Milky Way, moon, planets),
+                          world_nodes.py (bpy: build_world, world_runtime, table_image, atmosphere_params, working_space_xyz_to_rgb (D65 XYZ to the file's working space via the bundled OCIO): sky table lookup group per atmosphere and working space, camera-only sun disc drawn like Cycles (bottom-top ramp, Earth-limb cut), + night mix; per-frame values from runtime attributes), night_nodes.py (bpy: star map bake, Milky Way, moon, planets),
                           cloud_nodes.py (bpy: build_clouds, clouds_runtime; shared density group + a group per cloud kind; cloud clock and colours from runtime attributes),
                           sun_light.py (bpy: apply_sun_light, SunOverrides, SUN_ENERGY_PER_W_M2 calibration), shadow_plane.py (bpy: build/update the cloud-shadow plane; its material reads the runtime cloud clock)
                           runtime.py (bpy: per-frame values as raw custom properties scene["skyscape_rt_<field>"]: FIELDS, write_runtime (only changed values), clear_runtime, runtime_socket = a View Layer Attribute node; moving through time edits no node)
@@ -40,8 +40,8 @@ skyscape/                 the extension (zip root for Blender Extensions)
                           night_math.py (night factor, star brightness and colour, pure), nodebuilder.py (tagged node helper)
                           driver.py (bpy: settings to sky: moment_utc, compute_frame, update_sky_time, build_sky, events, timelapse_spec, readouts)
                           cloudmodel.py (Sky Condition to layers, seeded, locks, effective_cloud_cover), pure Python
-                          skymodel.py (numpy port of Blender 5.1's Nishita sky, both types: sky_radiance, sun_disc_radiance; pure, no bpy)
-                          skytable.py (the sky table: 8x8 tiles of 256x128 ln-radiance per sun elevation, build_table, lookup = the shader's reference, table_key; pure, no bpy)
+                          skymodel.py (numpy port of Blender 5.1's Nishita sky, both types: sky_radiance, sun_disc_edges, sun_disc_radiance; colours in AtmosphereParams.xyz_to_rgb, the working space; pure, no bpy)
+                          skytable.py (the sky table: 8x8 tiles of 256x128 ln-radiance per sun elevation -12..90, faded by a fixed rate per degree below -12 (below_fade_per_deg), build_table, lookup = the shader's reference, table_key incl. the working-space matrix; pure, no bpy)
   data/zoneinfo/          compiled IANA zone files (VERSION inside), built by scripts/bundle_zoneinfo.py
   data/cities.csv.gz      6,369 GeoNames cities (100k+ people and capitals), built by scripts/build_city_db.py
   data/stars.bin          9,096 Yale BSC stars (float32 ra, dec, V, B-V), built by scripts/build_star_catalog.py

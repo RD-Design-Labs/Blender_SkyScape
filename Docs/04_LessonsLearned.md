@@ -333,3 +333,22 @@ green right and red/blue wrong. Measured with a bare node in that file (aerosol 
 blue 1.12; sun 3 deg, view 5 deg up, red 1.25, blue 0.72. The reference tests did not catch it because they render in a fresh file
 (Linear Rec.709). Any precomputed colour (table, lamp colour) must be converted to the file's working space, and a test needs one
 render in a non-default working space.
+
+## [color] [ocio] [test] Working space: the D65 XYZ matrix from the bundled OCIO is Cycles' Sky matrix; dirty images block the switch (2026-12-13)
+Met in own-sky-table Task 7a. (1) **Blender's bundled `PyOpenColorIO` (2.5.0) can be imported from add-on code**, and
+`GetCurrentConfig()` is Blender's config, with the roles `cie_xyz_d65_interchange` ("Linear CIE-XYZ D65") and `aces_interchange`.
+`bpy.data.colorspace.working_space` ("Linear Rec.709", "Linear Rec.2020", "ACEScg") is read-only but is also an OCIO colour space
+name. The processor D65 XYZ to that name reproduces the Sky Texture node in an ACEScg file to 0.05% (the route through ACES2065-1
+gives the same matrix; the CIE-XYZ E route misses by 10%). `world_nodes.working_space_xyz_to_rgb` uses it, with Blender 5.1's three
+matrices as a fallback. (2) **`bpy.ops.wm.set_working_color_space(working_space=..., convert_colors=False)` changes it from a
+script, even in background mode**, but it returns `{'CANCELLED'}` with "Can't change working space with modified images, save them
+first" while any image is dirty, and **generated images whose pixels were set from Python (the sky table, the star map) are
+dirty**. A test must drop them first; a user with a SkyScape sky has to save the file before switching the working space.
+(3) The test runner (`run_tests.py`) passes only path arguments to pytest: `-k` and `-s` are dropped. Use node ids.
+
+## [nishita] [sun] Cycles' sun disc is a bottom-to-top ramp cut at the Earth's limb, not one colour (2026-12-13)
+Met in own-sky-table Task 7a. `kernel/svm/sky.h` (5.1) draws the disc as `mix(pixel_bottom, pixel_top, y) * limb_darkening` with
+`y = (view elevation - sun elevation) / sun_size + 0.5`, only where the view elevation is above `-earth_intersection_angle`, and adds
+the sky texture on top. A disc of one colour (the mean of the two pixels) with no cut had the right sum by day but at sunrise
+(sun -0.17 deg, 56 m) summed 21% (multiple) / 44% (single scattering) too high and peaked 23% low. Note the **Earth's limb at 56 m
+is 0.24 deg below the horizon**, so at altitude 0 a disc half below the horizon is cut in half, and at 56 m it shows a little more.
