@@ -19,8 +19,8 @@ from .cloudmodel import CloudLayer
 from .nodebuilder import NodeBuilder
 from .scene_setup import SkyHandle
 
-SHADOW_HALF_SIZE_M = 50000.0  # the plane reaches this far from its centre (sun low in the sky needs the reach)
-MAX_SUN_OFFSET_M = 40000.0
+SHADOW_HALF_SIZE_M = 32000.0  # 64 km across: a low sun throws cloud shadows up to about 30 km
+MAX_SUN_OFFSET_M = SHADOW_HALF_SIZE_M - 10000.0  # the camera stays at least 10 km inside the edge
 NO_SHADOW_KINDS = ("cirrus", "cirrostratus", "cirrocumulus")
 MATERIAL_NAME = owned_name("Cloud Shadow")
 
