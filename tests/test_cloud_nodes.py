@@ -197,3 +197,10 @@ def test_a_switched_off_sun_sample_gets_zero_noise_detail(world):
         feed = group.nodes[owned_name(f"Sample {k} Detail")]
         sample = group.nodes[owned_name(f"Density Sun {k}")]
         assert [link.from_node for link in sample.inputs["Detail"].links] == [feed]
+
+
+def test_cloud_ambient_takes_the_sky_without_the_sun_disc(world):
+    """Shaded cloud is tinted by the sky colour in its direction; a cloud in front of the sun must not pick up the disc."""
+    build_clouds(world, (_layer(),), "draft")
+    link = world.node_tree.nodes[owned_name("Cloud Ambient From Sky")].inputs[0].links[0]
+    assert link.from_node.name == owned_name("Sky No Disc")

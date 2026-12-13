@@ -123,11 +123,14 @@ def test_lamp_scale_matches_the_sky_sun_disc(sun):
         d = _dir(0.0, 45.0)
         update_world_time(world, d, (0.0, 0.0, -1.0), ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)), {})
         nodes = world.node_tree.nodes
-        nodes["SkyScape Atmosphere Lighting"].sun_disc = False
+        nodes["SkyScape Atmosphere"].sun_disc = False
         base = _ground_luminance(world)
-        nodes["SkyScape Atmosphere Lighting"].sun_disc = True
+        nodes["SkyScape Atmosphere"].sun_disc = True
+        mask = nodes["SkyScape Sky No Disc"].inputs["Factor"]  # let the disc light the ground too
+        world.node_tree.links.remove(mask.links[0])
+        mask.default_value = 0.0
         with_disc = _ground_luminance(world) - base
-        nodes["SkyScape Atmosphere Lighting"].sun_disc = False
+        nodes["SkyScape Atmosphere"].sun_disc = False
         apply_sun_light(sun, sun_light(45.0, 0.0), d, SunOverrides(strength_w_m2=1000.0, color_rgb=(1.0, 1.0, 1.0), angle_deg=0.53))
         with_lamp = _ground_luminance(world, extra=sun) - base
     finally:

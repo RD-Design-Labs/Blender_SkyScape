@@ -99,18 +99,25 @@ def test_sun_azimuth_turns_the_texture_mapping_not_sun_rotation(world):
     build_world(world, STATE, "standard")
     for az in (160.0, 20.0, 300.0):
         update_world_time(world, _dir(az, 30.0), _dir(0, -60), IDENTITY, {})
-        for name in ("Atmosphere", "Atmosphere Lighting"):
-            sky = _node(world, name)
-            assert sky.sun_rotation == 0.0, (name, az)
-            assert sky.texture_mapping.rotation[2] == pytest.approx(math.atan2(*_dir(az, 30.0)[:2]), abs=1e-6), (name, az)
+        sky = _node(world, "Atmosphere")
+        assert sky.sun_rotation == 0.0, az
+        assert sky.texture_mapping.rotation[2] == pytest.approx(math.atan2(*_dir(az, 30.0)[:2]), abs=1e-6), az
+
+
+def test_one_nishita_node_serves_every_ray(world):
+    """Blender recomputes a Nishita node's sky texture on every world update (about 200 ms each for Standard on an
+    integrated GPU), so the world has one, with the disc; other rays get it through the disc mask."""
+    build_world(world, STATE, "standard")
+    skies = [n for n in world.node_tree.nodes if n.bl_idname == "ShaderNodeTexSky"]
+    assert [n.name for n in skies] == [owned_name("Atmosphere")]
+    assert skies[0].sun_disc
 
 
 def test_update_clears_a_sun_rotation_left_by_an_older_version(world):
     build_world(world, STATE, "draft")
-    for name in ("Atmosphere", "Atmosphere Lighting"):
-        _node(world, name).sun_rotation = 1.2  # what 0.1.0 wrote
+    _node(world, "Atmosphere").sun_rotation = 1.2  # what 0.1.0 wrote
     _time(world)
-    assert all(_node(world, name).sun_rotation == 0.0 for name in ("Atmosphere", "Atmosphere Lighting"))
+    assert _node(world, "Atmosphere").sun_rotation == 0.0
 
 
 def test_night_layer_fades_with_sun_elevation(world):
@@ -306,8 +313,7 @@ def test_sun_disc_is_seen_by_the_camera_but_does_not_light_the_scene(world):
     scene.camera = cam
     try:
         lit = _luminance(_render_mean(scene)[0])
-        for name in ("Atmosphere", "Atmosphere Lighting"):
-            _node(world, name).sun_disc = False
+        _node(world, "Atmosphere").sun_disc = False
         dark = _luminance(_render_mean(scene)[0])
     finally:
         bpy.data.scenes.remove(scene)

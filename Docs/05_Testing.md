@@ -155,3 +155,12 @@ updates the viewport at no extra cost and does not edit the world; the world lig
 Real timelapse (`probe8`, frame_set + redraw, steady state) **after the fix**: Draft 640 to **350 ms**, Standard 900 to **530 ms** per
 frame. Full sky render new vs old azimuth path: max difference 2/255 (EEVEE) and 1/255 (Cycles), `Docs/renders/perf/azimuth_*`.
 The RTX 3080 desktop numbers are still to be run (`-- 8 breakdown` and `-- 8 none,timelapse-draft,timelapse-standard`).
+
+**Frame split and one sky node (2026-12-12).** `scratch/probe9.py` (real timelapse, Standard, median redraw per frame): no sky 244 ms; sky
+present but nothing written 355; lamp only 561; Nishita elevation only or rotation only ~900; everything 790 to 900. Any world edit costs
+~450 to 500 ms because every Nishita node recomputes its texture on every world update, so the world now has **one** node (other rays: disc
+masked by angle). Timelapse, frames 2-11: Standard 805 to ~640 ms, Draft 504 to 389 ms. Renders before/after in
+`Docs/renders/perf/onenode_*` (sun views max 2/255; scene view max 11/255 on 0.5% of pixels, in soft leaf shadows; `main` rendered twice
+differs by 0, so that is real, not noise). Lamp turn (`scratch/probe10.py`, Standard): 321 to 355 ms whatever the shadow-plane noise Detail
+(5 to 0), constant alpha, one layer or the plane hidden, so the shadow plane is not a lever. Shadow look per Detail (Cycles, 400 m view):
+3 matches 5, 2 smooths edges, 1 and 0 change the shapes.
