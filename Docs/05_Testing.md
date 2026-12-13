@@ -175,11 +175,11 @@ scene; "after" ran the branch. Each number is one GUI run (two runs for the time
 **Timelapse** (`scripts/benchmark_viewport.py -- 8 none,timelapse-draft,timelapse-standard`: Create Sky with the timelapse on, then
 `frame_set` + one redraw per frame, median of 8 frames after 3 warm-up; two runs each):
 
-| Row | before (ms/frame) | after (ms/frame) | change |
-|---|---|---|---|
-| none (scene alone, no frame change) | 45 / 44 | 44 / 43 | same |
-| timelapse, Draft | 478 / 486 | 415 / 407 | -13 to -16% |
-| timelapse, Standard | 816 / 801 | 702 / 656 | -14 to -18% |
+| Row | before (ms/frame) | after, Task 7 (ms/frame) | change | after Task 7a + final fixes (ms/frame) |
+|---|---|---|---|---|
+| none (scene alone, no frame change) | 45 / 44 | 44 / 43 | same | 29 / 29 (p95 331 / 326) |
+| timelapse, Draft | 478 / 486 | 415 / 407 | -13 to -16% | 439 / 399 |
+| timelapse, Standard | 816 / 801 | 702 / 656 | -14 to -18% | 707 / 653 |
 
 **Frame split** (scratch `frame_split.py`, a `probe9.py`-style real timelapse, 12 frames, frames 2-11; mean ms, `frame_set` = Python incl. the
 frame handler, redraw = the Rendered redraw that follows):
@@ -188,7 +188,7 @@ frame handler, redraw = the Rendered redraw that follows):
 |---|---|---|
 | no sky (the scene's own frame change) | 2 / 286 / 287 | 1 / 286 / 287 |
 | Draft | 62 / 412 / 474 | 49 / 300 / 349 |
-| Standard | 67 / 709 / 776 | 48 / 479 / 528 |
+| Standard | 67 / 709 / 776 | 48 / 479 / 528 (after Task 7a + final fixes: 50 / 497 / 546; medians 51 / 576 / 633) |
 | Standard, lamp frozen | 61 / 645 / 706 | 50 / 478 / 528 |
 | Standard, no light-probe refresh | n/a | 50 / 465 / 515 |
 | Standard, cloud-shadow plane hidden | 59 / 462 / 521 | 51 / 304 / 355 |
@@ -254,4 +254,4 @@ except the Draft twilight, which is Ruling R7's known error). (2) Task 7 found t
 the working space (in ACEScg, blue hour red 0.47x); the night kept the -12 deg twilight (blue 2.2x); the sun disc at sunrise was one
 colour with no cut at the Earth's limb (summed 21-44% too bright). Real reference photos: none in the repo, so none are beside the
 sheets. Sheets made by scratch scripts (`t7_pano.py`, `t7_compose.py`, output-redirected copies of `render_validation_matrix.py` and
-`render_tier_compare.py`); scratch is not committed. The viewport benchmark was not re-run after Task 7a: the fix adds about 25 scalar math nodes per pixel (disc ramp, night fade) next to the 8 image reads Task 7 measured as free (43 vs 42 ms orbit); sky table build in background Blender 3.6 s Draft / 1.7 s Standard (Rec.709), 3.6 / 1.5 s (ACEScg).
+`render_tier_compare.py`); scratch is not committed. The viewport benchmark was re-run after Task 7a and the final-review fixes (2026-12-13, same machine, method and scene copy; see the last column of the timelapse table and the Standard frame-split row): Draft 439 / 399 and Standard 707 / 653 ms per frame against 415 / 407 and 702 / 656 before 7a, so the about 25 scalar math nodes 7a added per pixel (disc ramp, night fade) and the alpha multiply are within the run-to-run spread; the frame split moved from 528 to 546 ms total (redraw 479 to 497 ms, the scene's own heavy frames dominate: redraws 83 to 1204 ms), the probe refresh fired on 7 of 12 frames. The "none" row read 29 ms this time (44 before) with a p95 above 300 ms: that is the scene alone with no frame change, unaffected by the add-on. Sky table build in the GUI run: Draft 3.45 s cold / 3.35 s warm, Standard 1.54 / 1.33 s; sky table build in background Blender 3.6 s Draft / 1.7 s Standard (Rec.709), 3.6 / 1.5 s (ACEScg).
