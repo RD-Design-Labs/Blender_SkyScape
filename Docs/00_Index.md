@@ -38,6 +38,7 @@ skyscape/                 the extension (zip root for Blender Extensions)
                           night_math.py (night factor, star brightness and colour, pure), nodebuilder.py (tagged node helper)
                           driver.py (bpy: settings to sky: moment_utc, compute_frame, update_sky_time, build_sky, events, timelapse_spec, readouts)
                           cloudmodel.py (Sky Condition to layers, seeded, locks, effective_cloud_cover), pure Python
+                          skymodel.py (numpy port of Blender 5.1's Nishita sky, both types: sky_radiance, sun_disc_radiance; pure, no bpy)
   data/zoneinfo/          compiled IANA zone files (VERSION inside), built by scripts/bundle_zoneinfo.py
   data/cities.csv.gz      6,369 GeoNames cities (100k+ people and capitals), built by scripts/build_city_db.py
   data/stars.bin          9,096 Yale BSC stars (float32 ra, dec, V, B-V), built by scripts/build_star_catalog.py
@@ -48,6 +49,7 @@ tests/                    one test file per skyscape/ module, flat
 scripts/make_astro_reference.py  dev-only reference generator (PyEphem) for tests/data/*.json
 scripts/bundle_zoneinfo.py        dev-only: copies tzdata zone files into skyscape/data/zoneinfo/
 scripts/benchmark_viewport.py  dev-only: viewport frame time per quality tier, `breakdown` (per component) and `timelapse-<tier>` (real frame handler) modes (GUI Blender, copy of a scene); render_tier_compare.py renders the tiers side by side
+scripts/make_sky_reference.py   dev-only: Cycles renders of a bare Nishita node -> tests/data/nishita_reference.json (background Blender)
 scripts/spike_own_sky/          dev-only spike: Nishita baked into a sky table read with an attribute-driven sun (look, viewport cost, render behaviour); see Docs/Ideas/own-sky-table.md
 scripts/make_validation_reference.py  dev-only: fresh PyEphem + USNO reference for tests/data/validation_reference.json
 scripts/validate_light_curve.py, render_validation_matrix.py, safety_check.py  dev-only Task 21 checks (see Docs/Done/validation-report.md)

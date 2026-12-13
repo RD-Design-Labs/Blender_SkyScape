@@ -264,3 +264,15 @@ of the 0.5 MB world shader, not the probe. In an **animation render**, a value s
 registered PropertyGroup property set from Python) does **not** reach the render unless the handler also calls `scene.update_tag()`;
 with it, frames match fresh stills exactly, world lighting included. Panorama bakes: never bilinear-blend across the horizon (sky about
 150, ground about 2: one row came out 7x too bright).
+
+## [color] [nishita] Porting the Nishita sky: Cycles' XYZ is D65, and the single-scattering texture is half a texel off (2026-12-12)
+`skyscape/sky/skymodel.py` (numpy port of `intern/sky`) against Cycles renders of a bare node (`scripts/make_sky_reference.py`).
+Three surprises. (1) Colour: Blender's OCIO `reference` role is "Linear CIE-XYZ E", but Cycles builds its XYZ-to-RGB matrix through the
+`aces_interchange` role (`intern/cycles/util/colorspace.cpp`), i.e. XYZ D65 -> the config's Linear Rec.709 matrix, with no E-to-D65
+adaptation. Adapting E to D65 put every channel 6-18% off (red low, blue high) at unchanged luminance; the plain D65 matrix matches the
+rendered sun disc to 0.13%. (2) `SKY_single_scattering_precompute_texture` stores row y at elevation pi/2 (y/128 - 1)^2 and column x at
+longitude 2 pi x/512 - pi, while the kernel reads texel centres ((y + 0.5), (x + 0.5)): everything is shifted half a texel, up to 0.7
+degrees near the zenith. Evaluating the model directly gave ~1% mean and ~5% p99 error (worst with a high sun); reproducing the texel grid
+gives 0.01%. The multiple-scattering texture uses texel centres, so it matches directly. (3) Cycles clamps negative channels after adding
+disc and sky, so with a reddened disc (sun 0.5 degrees) `disc_on - disc_off` is negative in blue: compare only channels that are > 0 with the
+disc on. Render trap: Blender's minimum render size is 4 x 4 (a 3 x 3 request silently renders 4 x 4); use 5 x 5 to have a centre pixel.
