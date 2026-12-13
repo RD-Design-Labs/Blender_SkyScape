@@ -39,6 +39,7 @@ skyscape/                 the extension (zip root for Blender Extensions)
                           driver.py (bpy: settings to sky: moment_utc, compute_frame, update_sky_time, build_sky, events, timelapse_spec, readouts)
                           cloudmodel.py (Sky Condition to layers, seeded, locks, effective_cloud_cover), pure Python
                           skymodel.py (numpy port of Blender 5.1's Nishita sky, both types: sky_radiance, sun_disc_radiance; pure, no bpy)
+                          skytable.py (the sky table: 8x8 tiles of 256x128 ln-radiance per sun elevation, build_table, lookup = the shader's reference, table_key; pure, no bpy)
   data/zoneinfo/          compiled IANA zone files (VERSION inside), built by scripts/bundle_zoneinfo.py
   data/cities.csv.gz      6,369 GeoNames cities (100k+ people and capitals), built by scripts/build_city_db.py
   data/stars.bin          9,096 Yale BSC stars (float32 ra, dec, V, B-V), built by scripts/build_star_catalog.py

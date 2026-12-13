@@ -276,3 +276,14 @@ degrees near the zenith. Evaluating the model directly gave ~1% mean and ~5% p99
 gives 0.01%. The multiple-scattering texture uses texel centres, so it matches directly. (3) Cycles clamps negative channels after adding
 disc and sky, so with a reddened disc (sun 0.5 degrees) `disc_on - disc_off` is negative in blue: compare only channels that are > 0 with the
 disc on. Render trap: Blender's minimum render size is 4 x 4 (a 3 x 3 request silently renders 4 x 4); use 5 x 5 to have a centre pixel.
+
+## [performance] [numpy] Building the sky table fast: block shapes, not FLOPs, set the speed (2026-12-12)
+`skyscape/sky/skytable.py` builds 64 tiles of `sky_radiance` (Task 3 of the own-sky-table plan). Measured on numpy 1.26, Windows,
+12 threads. (1) Elementwise ops whose **last axis is tiny and broadcast** (`a[..., None] * nodes8`, `x * fx[..., None]` over 4
+channels) run 5-7x slower than the same op with that axis first; put small axes (quadrature nodes, wavelengths) first. (2) **BLAS is
+slow at skinny shapes**: `(8,) @ (8, N)` took 160 us where `einsum("j,jn->n")` took 19 us, `(21, 3) @ (3, N)` lost to einsum too;
+but `take(idx, axis=0)` of whole 4-float rows is ~5x faster than `take(idx, axis=1)` of a channel-first table. (3) **Threads only pay
+with big blocks**: numpy releases the GIL inside its loops, but blocks of 8192 cells gave 1.5x on 8 threads (Python overhead holds
+the GIL), 32768 cells gave 3.8x. Some ops do not scale at all in threads (small einsums, a Python loop of in-place ufuncs).
+(4) lru_cache does not lock: build one tile first so 8 threads do not all compute the same per-atmosphere cache at once.
+

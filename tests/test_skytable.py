@@ -1,0 +1,136 @@
+"""Tests for skyscape.sky.skytable: tile spacing, the table layout and the reference lookup against the sky model.
+
+The lookup is compared with ``sky_radiance`` evaluated directly at random directions (each its own elevation, so the
+model takes its exact path, independent of the table's grid). Each table is built once per module (a few seconds).
+"""
+
+import math
+
+import numpy as np
+import pytest
+
+from skyscape.sky import skytable
+from skyscape.sky.skymodel import AtmosphereParams, sky_radiance
+
+K = skytable.TILES_X * skytable.TILES_Y
+# Relative error is |lookup - model| / max(model, floor), per RGB channel; the floor (node units, the same as
+# test_skymodel's) keeps near-black channels of the deepest twilight tile from dominating the mean.
+REL_FLOOR = 1e-4
+
+PARAM_SETS = {
+    "alt0-aer1": {"altitude_m": 0.0, "air_density": 1.0, "aerosol_density": 1.0, "ozone_density": 1.0},
+    "alt2000-aer4": {"altitude_m": 2000.0, "air_density": 1.0, "aerosol_density": 4.0, "ozone_density": 1.0},
+}
+CASES = [(name, multiple) for name in PARAM_SETS for multiple in (False, True)]
+
+
+def _params(name: str, multiple: bool) -> AtmosphereParams:
+    return AtmosphereParams(multiple_scattering=multiple, **PARAM_SETS[name])
+
+
+@pytest.fixture(scope="module", params=CASES, ids=[f"{'ms' if m else 'ss'}-{n}" for n, m in CASES])
+def built(request):
+    params = _params(*request.param)
+    return params, skytable.build_table(params)
+
+
+def _random_upper_directions(n: int, seed: int) -> tuple[np.ndarray, np.ndarray]:
+    """Directions uniform on the upper hemisphere: (view elevation, azimuth from the sun), radians."""
+    rng = np.random.default_rng(seed)
+    return np.arcsin(rng.uniform(0.0, 1.0, n)), rng.uniform(0.0, 2.0 * np.pi, n)
+
+
+def test_tile_position_round_trips():
+    for i in range(K - 1):
+        assert skytable.tile_position(math.radians(skytable.tile_elevation_deg(i))) == pytest.approx(i, abs=1e-6)
+    # the last tile sits on the upper clamp (K - 1 - 1e-4), which keeps the second tile of the blend inside the table
+    top = skytable.tile_position(math.radians(skytable.tile_elevation_deg(K - 1)))
+    assert top == pytest.approx(K - 1 - 1e-4, abs=1e-6)
+
+
+def test_tile_elevations_span_the_range_densest_at_the_horizon():
+    el = np.array([skytable.tile_elevation_deg(i) for i in range(K)])
+    assert el[0] == pytest.approx(skytable.SUN_EL_MIN_DEG) and el[-1] == pytest.approx(skytable.SUN_EL_MAX_DEG)
+    steps = np.diff(el)
+    assert np.all(steps > 0.0)
+    assert steps[np.argmin(np.abs(el[:-1]))] < steps[-1] / 10.0
+
+
+def test_table_layout(built):
+    params, table = built
+    assert table.dtype == np.float32
+    assert table.shape == (skytable.TILES_Y * skytable.TILE_H, skytable.TILES_X * skytable.TILE_W, 4)
+    assert np.all(table[..., 3] == 1.0)
+    assert np.all(np.isfinite(table)) and table[..., :3].min() >= math.log(skytable.LOG_FLOOR) - 1e-6
+    # one texel: tile 41 (column 1, row 5 from the bottom; sun 24 degrees), in-tile column 10 and row 100 hold ln L at
+    # their centres (a daylight tile: the model's single direction is exact, the table's row is interpolated in mu)
+    i, col, row = 41, 10, 100
+    v = (row + 0.5) / skytable.TILE_H
+    s = 2.0 * v - 1.0
+    el = math.copysign(s * s * math.pi / 2.0, s)
+    az = (col + 0.5) / skytable.TILE_W * math.pi
+    expected = sky_radiance(params, math.radians(skytable.tile_elevation_deg(i)), np.array([el]), np.array([az]))[0]
+    texel = table[5 * skytable.TILE_H + row, skytable.TILE_W + col, :3]
+    np.testing.assert_allclose(np.exp(texel), np.maximum(expected, skytable.LOG_FLOOR), rtol=2e-3)
+
+
+@pytest.mark.parametrize(
+    "sun_deg, gate", [(0.8, 0.01), (3.3, 0.01), (9.7, 0.01), (20.7, 0.01), (47.1, 0.01), (80.0, 0.01), (-4.4, 0.02),
+                      (-9.0, 0.02)]
+)
+def test_lookup_matches_the_model_between_tiles(built, sun_deg, gate, request):
+    params, table = built
+    if sun_deg == -4.4 and not params.multiple_scattering:
+        # Known, owner decision pending: single scattering's twilight brightens by ~25x between the tiles at -4.98 and
+        # -4.10 degrees and not exponentially (Blender's Earth-shadow test sweeps through the air), so a log blend of
+        # even the exact tiles is 5.0% off on average (the table adds ~0.1%; a linear blend is 12% off).
+        request.applymarker(pytest.mark.xfail(strict=True, reason="tile spacing too coarse for SS twilight"))
+    el, az = _random_upper_directions(2000, seed=3)
+    sun = math.radians(sun_deg)
+    looked = skytable.lookup(table, sun, el, az)
+    model = sky_radiance(params, sun, el, az)
+    assert looked.shape == model.shape
+    rel = np.abs(looked - model) / np.maximum(model, REL_FLOOR)
+    assert rel.mean() <= gate, f"mean {rel.mean():.4f}, p99 {np.percentile(rel, 99):.4f}"
+
+
+def test_lookup_outside_the_table_is_safe(built):
+    _, table = built
+    el, az = _random_upper_directions(500, seed=5)
+    for sun_deg in (-30.0, 90.0):
+        rgb = skytable.lookup(table, math.radians(sun_deg), el, az)
+        assert np.all(np.isfinite(rgb)) and np.all(rgb >= 0.0), sun_deg
+    np.testing.assert_allclose(
+        skytable.lookup(table, math.radians(-30.0), el, az),
+        skytable.lookup(table, math.radians(skytable.SUN_EL_MIN_DEG), el, az),
+        rtol=1e-6,
+    )
+
+
+def test_lookup_on_a_tile_returns_its_texel_centres(built):
+    """At a tile's own sun elevation and a texel centre the lookup is the stored value, no blending."""
+    _, table = built
+    i, col, row = 37, 200, 90
+    v = (row + 0.5) / skytable.TILE_H
+    s = 2.0 * v - 1.0
+    el = np.array([math.copysign(s * s * math.pi / 2.0, s)])
+    az = np.array([(col + 0.5) / skytable.TILE_W * math.pi])
+    tx, ty = i % skytable.TILES_X, i // skytable.TILES_X
+    texel = table[ty * skytable.TILE_H + row, tx * skytable.TILE_W + col, :3]
+    got = skytable.lookup(table, math.radians(skytable.tile_elevation_deg(i)), el, az)[0]
+    np.testing.assert_allclose(got, np.exp(texel), rtol=1e-4)
+
+
+def test_table_key_is_stable_and_rounded():
+    a = AtmosphereParams(1000.0, 1.0, 1.0, 1.0, True)
+    assert skytable.table_key(a) == skytable.table_key(AtmosphereParams(1003.0, 1.001, 0.999, 1.004, True))
+    others = [
+        AtmosphereParams(1010.0, 1.0, 1.0, 1.0, True),
+        AtmosphereParams(1000.0, 1.01, 1.0, 1.0, True),
+        AtmosphereParams(1000.0, 1.0, 1.02, 1.0, True),
+        AtmosphereParams(1000.0, 1.0, 1.0, 0.98, True),
+        AtmosphereParams(1000.0, 1.0, 1.0, 1.0, False),
+    ]
+    keys = {skytable.table_key(p) for p in others}
+    assert skytable.table_key(a) not in keys and len(keys) == len(others)
+    assert skytable.table_key(a).isalnum() and len(skytable.table_key(a)) <= 16
