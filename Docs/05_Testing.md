@@ -231,28 +231,27 @@ luminance relative difference per pixel; display differences in 8-bit steps). **
 owner's call.**
 
 **Important: the owner's test scene works in ACEScg.** `Tester_001.blend` has `bpy.data.colorspace.working_space = "ACEScg"` (view ACES
-2.0). The live Nishita node follows the working space; the sky table holds linear Rec.709 numbers and does not (see LessonsLearned
-`[color] A .blend can work in ACEScg`). So the sheets come in two sets:
+2.0). The live Nishita node follows the working space; since Task 7a so does the sky table (see LessonsLearned `[color] A .blend can
+work in ACEScg` and `[color] [ocio] Working space`). So the sheets come in two sets. "After" is the branch after Task 7a (2026-12-13:
+working colour space, night fade below -12 deg, Cycles-style sun disc); the Task 7 branch numbers are in the Task 7a report.
 
-| Sheet (`Docs/renders/own-sky-table/`) | Engine | Branch vs main |
+| Sheet (`Docs/renders/own-sky-table/`) | Engine | Branch vs main (after Task 7a) |
 |---|---|---|
-| `testscene_acescg_matrix_day_timelapse_exposure-1.png` (24 frames sunrise to sunset) | Cycles | mean 5.7, p99 30 (8-bit): the branch sky is cyan-blue where main is a pale grey-lavender blue |
-| `testscene_acescg_matrix_golden_and_blue_hour_exposure0.png` | Cycles | mean 4.5, p99 32 |
-| `testscene_acescg_matrix_conditions_0_25_50_75_100_exposure-1.png` | Cycles | mean 5.0, p99 32 |
-| `testscene_acescg_matrix_night_timelapse_exposure+5.png` | Cycles | mean 23, p99 105: the branch night sky is **blue all night** where main is grey-black |
-| `testscene_acescg_tiers_eevee.png` (Draft / Standard / High, sun 40) | EEVEE | mean 4.0 / 5.2 / 5.2, p99 19 / 22 / 22: same clouds, slightly different sky tint |
-| `testscene_acescg_panoramas_standard.png` (sunrise, golden +3, blue -6, night -19) | Cycles | red/green/blue mean ratios: sunrise 1.36 / 0.96 / 1.02, golden 1.26 / 0.94 / 0.86, blue hour **0.47** / 1.01 / 1.11, night 1.02 / 1.29 / **2.19** |
-| `testscene_acescg_twilight_standard.png` (-4.5 / -6.25 / -7.5) | Cycles | red 0.92 / **0.69** / **0.57**, green and blue within 10% |
-| `testscene_acescg_twilight_draft.png` | Cycles | red 1.11 / 1.14 / 1.15, blue 0.96 / 0.91 / 0.87 |
-| `factory_rec709_panoramas_standard.png` (same shots in a factory-startup file, Linear Rec.709) | Cycles | sunrise, golden, blue hour within 0.4% per channel (sunrise red +23% in the mean is the sun disc: brighter on the branch, display mean 0.09); **night still 1.04 / 1.29 / 2.18** |
-| `factory_rec709_twilight_standard.png` | Cycles | within 2.5% per channel (pixel luminance mean 0.6-0.8%, p99 2.3-3.4%) |
-| `factory_rec709_twilight_draft.png` (Ruling R7: the owner's decision) | Cycles | 2.0 / 3.5 / 6.6% mean per-pixel luminance error, p99 3.2 / 7.0 / 19.6%; branch 2-8% darker, bluest channel most |
+| `testscene_acescg_matrix_day_timelapse_exposure-1.png` (24 frames sunrise to sunset) | Cycles | mean 0.06, p99 1 (8-bit) |
+| `testscene_acescg_matrix_golden_and_blue_hour_exposure0.png` | Cycles | mean 0.14, p99 2 |
+| `testscene_acescg_matrix_conditions_0_25_50_75_100_exposure-1.png` | Cycles | mean 0.04, p99 1 |
+| `testscene_acescg_matrix_night_timelapse_exposure+5.png` | Cycles | mean 0.11, p99 1 |
+| `testscene_acescg_tiers_eevee.png` (Draft / Standard / High, sun 40) | EEVEE | mean 0.02 / 0.02 / 0.02, p99 1 / 1 / 1 |
+| `testscene_acescg_panoramas_standard.png` (sunrise, golden +3, blue -6, night -19) | Cycles | red/green/blue mean ratios: sunrise 0.995 / 0.996 / 0.997, golden 0.999 / 0.996 / 0.999, blue hour 1.000 / 0.999 / 0.999, night 1.000 / 1.000 / 1.000 |
+| `testscene_acescg_twilight_standard.png` (-4.5 / -6.25 / -7.5) | Cycles | per channel within 1.2%; pixel luminance mean 0.6-0.9%, p99 2.1-3.1% |
+| `testscene_acescg_twilight_draft.png` | Cycles | red 0.98 / 0.98 / 0.97, blue 0.98 / 0.95 / 0.94 (the R7 Draft twilight error, as in the Rec.709 file) |
+| `factory_rec709_panoramas_standard.png` (same shots in a factory-startup file, Linear Rec.709) | Cycles | sunrise 1.000 / 0.997 / 0.997 (the disc fix: red was 1.23), golden and blue hour within 0.5%, night 1.000 / 1.000 / 1.001 (was 1.04 / 1.29 / 2.18) |
+| `factory_rec709_twilight_standard.png` | Cycles | within 2.5% per channel (pixel luminance mean 0.6-0.8%, p99 2.3-3.4%); unchanged by Task 7a |
+| `factory_rec709_twilight_draft.png` (Ruling R7: the owner's decision) | Cycles | 2.0 / 3.5 / 6.6% mean per-pixel luminance error, p99 3.2 / 7.0 / 19.6%; branch 2-8% darker, bluest channel most; unchanged by Task 7a |
 
-Findings. (1) In a Linear Rec.709 file the table reproduces the live node closely at day, golden hour and twilight on Standard, and Draft
-twilight is within the R7 guard (worst p99 19.6% at -7.5 deg). (2) **Night is wrong on the branch in every file**: the table stops at
-sun -12 deg and clamps, so at -19 deg the sky keeps the -12 deg twilight (blue x2.2, luminance +30%; per-pixel up to 3.5x near the
-horizon); the live node fades to nearly black. (3) **In an ACEScg file the whole sky is off-colour** (red 0.5x in blue hour, 1.3x at
-golden hour), because the table's Rec.709 numbers are read as ACEScg. (4) The sun disc near the horizon is brighter on the branch
-(sunrise peak 38,186 vs 15,220; sun at -0.17 deg); not investigated. Real reference photos: none in the repo, so none are beside the
+Findings. (1) After Task 7a the branch matches main in both files on every sheet (display differences: p99 at most 3 steps in 8 bits,
+except the Draft twilight, which is Ruling R7's known error). (2) Task 7 found three regressions, fixed in Task 7a: the table ignored
+the working space (in ACEScg, blue hour red 0.47x); the night kept the -12 deg twilight (blue 2.2x); the sun disc at sunrise was one
+colour with no cut at the Earth's limb (summed 21-44% too bright). Real reference photos: none in the repo, so none are beside the
 sheets. Sheets made by scratch scripts (`t7_pano.py`, `t7_compose.py`, output-redirected copies of `render_validation_matrix.py` and
-`render_tier_compare.py`); scratch is not committed.
+`render_tier_compare.py`); scratch is not committed. The viewport benchmark was not re-run after Task 7a: the fix adds about 25 scalar math nodes per pixel (disc ramp, night fade) next to the 8 image reads Task 7 measured as free (43 vs 42 ms orbit); sky table build in background Blender 3.6 s Draft / 1.7 s Standard (Rec.709), 3.6 / 1.5 s (ACEScg).
