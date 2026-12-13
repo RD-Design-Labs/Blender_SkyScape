@@ -102,6 +102,26 @@ def _table_pixels_present(image: "bpy.types.Image") -> bool:
     return abs(float(image.pixels[_PROBE_INDEX]) - float(stored)) <= 1e-6 * max(1.0, abs(float(stored)))
 
 
+def table_is_filled(image: "bpy.types.Image") -> bool:
+    """True when a table image still holds its pixels. Cheap first: a filled generated image is dirty, and one that
+    came back blank (from an undo step or a file) is not; only a clean image (a packed one, say) pays the probe read."""
+    return bool(image.is_dirty) or _table_pixels_present(image)
+
+
+def world_table(world: "bpy.types.World") -> "bpy.types.Image | None":
+    """The owned sky table image the owned lookup group of ``world`` reads, or ``None``."""
+    if world.node_tree is None:
+        return None
+    for node in world.node_tree.nodes:
+        group = node.node_tree if node.bl_idname == "ShaderNodeGroup" and node.get(OWNED_PROP) else None
+        if group is None or not group.get(OWNED_PROP) or not group.name.startswith(LOOKUP_PREFIX):
+            continue
+        for inner in group.nodes:
+            if inner.bl_idname == "ShaderNodeTexImage" and inner.image is not None and inner.image.get(OWNED_PROP):
+                return inner.image
+    return None
+
+
 # D65 XYZ to each working space Blender 5.1 offers (rows), read from its config.ocio: the fallback when OpenColorIO cannot
 # be imported. The Rec.709 one is skymodel's.
 _KNOWN_XYZ_TO_RGB: dict[str, Matrix3] = {

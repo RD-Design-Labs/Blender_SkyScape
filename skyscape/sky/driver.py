@@ -37,8 +37,17 @@ from .probe_refresh import note_sun
 from .runtime import write_runtime
 from .scene_setup import SkyHandle
 from .shadow_plane import build_shadow_plane, update_shadow_plane
+from .skytable import table_key
 from .sun_light import SunOverrides, apply_sun_light
-from .world_nodes import atmosphere_params, build_world, world_runtime
+from .world_nodes import (
+    TABLE_KEY_PROP,
+    atmosphere_params,
+    build_world,
+    table_image,
+    table_is_filled,
+    world_runtime,
+    world_table,
+)
 
 # (identifier, label, description) for the Event preset menu; ``event_time`` resolves each.
 EVENT_ITEMS: tuple[tuple[str, str, str], ...] = (
@@ -289,6 +298,21 @@ def build_sky(handle: SkyHandle, settings) -> bool:
     if handle.shadow_plane is not None:
         build_shadow_plane(handle, state.layers, quality)
     update_sky_time(handle, settings)
+    return True
+
+
+def refill_blank_table(handle: SkyHandle, settings) -> bool:
+    """Refill the sky table of ``handle``'s world if its pixels are gone (an undo step brings a deleted generated image
+    back blank). The table is refilled in place when it is the one the settings give, otherwise the sky is rebuilt.
+    Returns True when it did something."""
+    image = None if handle.world is None else world_table(handle.world)
+    if image is None or table_is_filled(image):
+        return False
+    params = atmosphere_params(effective_state(settings), settings.quality, float(settings.elevation_m))
+    if image.get(TABLE_KEY_PROP) == table_key(params):
+        table_image(params)
+    else:
+        build_sky(handle, settings)
     return True
 
 

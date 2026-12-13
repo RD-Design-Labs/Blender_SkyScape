@@ -8,8 +8,9 @@ render_init / render_complete / render_cancel handlers tell it a render is runni
 no render job for ``bpy.app.is_job_running``. A scene without a SkyScape sky is never touched.
 
 ``load_post_handler`` runs after a file opens: generated images (the baked star map) do not survive a save, so every sky
-is rebuilt, which re-bakes them. All handlers are ``persistent`` (Blender drops other handlers on file load) and are
-registered at most once however often ``register`` runs.
+is rebuilt, which re-bakes them. ``undo_redo_post_handler`` refills a sky table that an undo or redo brought back blank.
+All handlers are ``persistent`` (Blender drops other handlers on file load) and are registered at most once however
+often ``register`` runs.
 """
 
 import types
@@ -126,9 +127,28 @@ def load_post_handler(_filepath=None) -> None:
                 _report_once(scene, exc)
 
 
+@persistent
+def undo_redo_post_handler(*_args) -> None:
+    """After an undo or redo, refill every SkyScape sky table whose pixels are gone. Memfile undo brings a table image
+    that a rebuild deleted back from the undo step, and a generated image read back that way is blank (it would draw a
+    flat sky). A table that kept its pixels costs one ``is_dirty`` check per sky."""
+    for scene in bpy.data.scenes:
+        settings = getattr(scene, "skyscape", None)
+        if settings is None or is_owned(scene):
+            continue
+        handle = find_owned(_context_for(scene))
+        if handle is not None:
+            try:
+                driver.refill_blank_table(handle, settings)
+            except Exception as exc:
+                _report_once(scene, exc)
+
+
 _HANDLERS = (
     ("frame_change_post", frame_change_handler),
     ("load_post", load_post_handler),
+    ("undo_post", undo_redo_post_handler),
+    ("redo_post", undo_redo_post_handler),
     ("render_init", render_init_handler),
     ("render_complete", render_done_handler),
     ("render_cancel", render_done_handler),

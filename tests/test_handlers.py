@@ -57,12 +57,14 @@ def test_handler_registered_once_after_double_register(addon):
     handlers.register()
     assert len(_ours(bpy.app.handlers.frame_change_post)) == 1
     assert len(_ours(bpy.app.handlers.load_post)) == 1
+    assert len(_ours(bpy.app.handlers.undo_post)) == 1 and len(_ours(bpy.app.handlers.redo_post)) == 1
 
 
 def test_unregister_removes_the_handlers():
     skyscape.register()
     skyscape.unregister()
     assert _ours(bpy.app.handlers.frame_change_post) == [] and _ours(bpy.app.handlers.load_post) == []
+    assert _ours(bpy.app.handlers.undo_post) == [] and _ours(bpy.app.handlers.redo_post) == []
 
 
 def test_scene_without_sky_is_untouched_by_handler(ui_scene):
@@ -483,5 +485,41 @@ def test_sky_survives_save_and_reload(addon):
         assert after > 1e-3  # not black
         assert after == pytest.approx(before, rel=0.05)
         bpy.ops.skyscape.remove_sky()
+    finally:
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+
+
+def _in_use_tables():
+    """The owned table images the worlds' lookup groups read."""
+    used = {n.node_tree.name for w in bpy.data.worlds if w.node_tree for n in w.node_tree.nodes if n.bl_idname == "ShaderNodeGroup" and n.node_tree}
+    return [
+        n.image for g in bpy.data.node_groups if g.name in used and g.get(OWNED_PROP)
+        for n in g.nodes if n.bl_idname == "ShaderNodeTexImage" and n.image is not None and n.image.name.startswith(world_nodes.TABLE_PREFIX)
+    ]
+
+
+def test_undo_and_redo_of_an_atmosphere_change_keep_the_table_filled(addon):
+    """Final review I1: an Elevation change builds a new table and deletes the old one; Ctrl+Z brings the old image back from
+    the undo step without its pixels (a generated image regenerates blank), which drew a flat sky. The undo/redo handlers
+    refill it. Undo runs in background Blender 5.x (``bpy.ops.ed.undo`` returns FINISHED and restores the data)."""
+    try:
+        scene = bpy.context.scene
+        bpy.ops.ed.undo_push(message="start")
+        bpy.ops.skyscape.create_sky()
+        bpy.ops.ed.undo_push(message="create sky")
+        first = {i.name for i in _in_use_tables()}
+        bpy.context.scene.skyscape.elevation_m = 2000.0  # a new atmosphere: a new table, the old one deleted
+        bpy.ops.ed.undo_push(message="elevation")
+        assert {i.name for i in _in_use_tables()}.isdisjoint(first)
+        assert bpy.ops.ed.undo() == {"FINISHED"}
+        scene = bpy.context.scene
+        assert scene.skyscape.elevation_m != 2000.0
+        tables = _in_use_tables()
+        assert {i.name for i in tables} == first
+        assert all(world_nodes._table_pixels_present(i) for i in tables), "undo brought back a blank sky table"
+        assert bpy.ops.ed.redo() == {"FINISHED"}
+        tables = _in_use_tables()
+        assert tables and {i.name for i in tables}.isdisjoint(first)
+        assert all(world_nodes._table_pixels_present(i) for i in tables), "redo brought back a blank sky table"
     finally:
         bpy.ops.wm.read_factory_settings(use_empty=True)
