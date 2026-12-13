@@ -1,0 +1,132 @@
+{
+ "pano_sunrise": {
+  "mean_lum_ratio": 1.0847,
+  "mean_rgb_ratio": [
+   1.2316999435424805,
+   1.0223000049591064,
+   0.9973000288009644
+  ],
+  "rel_mean_pct": 1.52,
+  "rel_p99_pct": 1.17,
+  "mean_abs_8bit": 0.09,
+  "p99_8bit": 1.0,
+  "max_8bit": 131.0
+ },
+ "pano_golden": {
+  "mean_lum_ratio": 0.9965,
+  "mean_rgb_ratio": [
+   0.9969000220298767,
+   0.9962000250816345,
+   0.9979000091552734
+  ],
+  "rel_mean_pct": 1.51,
+  "rel_p99_pct": 18.46,
+  "mean_abs_8bit": 0.04,
+  "p99_8bit": 1.0,
+  "max_8bit": 11.0
+ },
+ "pano_blue": {
+  "mean_lum_ratio": 0.999,
+  "mean_rgb_ratio": [
+   0.9980000257492065,
+   0.9991000294685364,
+   0.9988999962806702
+  ],
+  "rel_mean_pct": 0.25,
+  "rel_p99_pct": 0.76,
+  "mean_abs_8bit": 0.06,
+  "p99_8bit": 1.0,
+  "max_8bit": 20.0
+ },
+ "pano_night": {
+  "mean_lum_ratio": 1.2957,
+  "mean_rgb_ratio": [
+   1.0407999753952026,
+   1.2883000373840332,
+   2.180799961090088
+  ],
+  "rel_mean_pct": 66.85,
+  "rel_p99_pct": 357.16,
+  "mean_abs_8bit": 14.31,
+  "p99_8bit": 89.0,
+  "max_8bit": 104.0
+ },
+ "twilight_draft_4.50": {
+  "mean_lum_ratio": 0.9822,
+  "mean_rgb_ratio": [
+   0.9837999939918518,
+   0.9821000099182129,
+   0.9763000011444092
+  ],
+  "rel_mean_pct": 1.95,
+  "rel_p99_pct": 3.21,
+  "mean_abs_8bit": 0.98,
+  "p99_8bit": 2.0,
+  "max_8bit": 4.0
+ },
+ "twilight_draft_6.25": {
+  "mean_lum_ratio": 0.9752,
+  "mean_rgb_ratio": [
+   0.9846000075340271,
+   0.9732999801635742,
+   0.9455000162124634
+  ],
+  "rel_mean_pct": 3.5,
+  "rel_p99_pct": 6.96,
+  "mean_abs_8bit": 1.33,
+  "p99_8bit": 4.0,
+  "max_8bit": 6.0
+ },
+ "twilight_draft_7.50": {
+  "mean_lum_ratio": 0.965,
+  "mean_rgb_ratio": [
+   0.9779000282287598,
+   0.9616000056266785,
+   0.9236000180244446
+  ],
+  "rel_mean_pct": 6.6,
+  "rel_p99_pct": 19.64,
+  "mean_abs_8bit": 1.32,
+  "p99_8bit": 5.0,
+  "max_8bit": 6.0
+ },
+ "twilight_standard_4.50": {
+  "mean_lum_ratio": 0.9925,
+  "mean_rgb_ratio": [
+   0.9757999777793884,
+   0.9962000250816345,
+   0.9979000091552734
+  ],
+  "rel_mean_pct": 0.67,
+  "rel_p99_pct": 2.88,
+  "mean_abs_8bit": 0.34,
+  "p99_8bit": 2.0,
+  "max_8bit": 58.0
+ },
+ "twilight_standard_6.25": {
+  "mean_lum_ratio": 1.0002,
+  "mean_rgb_ratio": [
+   0.9876000285148621,
+   1.002500057220459,
+   0.9997000098228455
+  ],
+  "rel_mean_pct": 0.83,
+  "rel_p99_pct": 2.34,
+  "mean_abs_8bit": 0.4,
+  "p99_8bit": 2.0,
+  "max_8bit": 58.0
+ },
+ "twilight_standard_7.50": {
+  "mean_lum_ratio": 0.9994,
+  "mean_rgb_ratio": [
+   0.9965000152587891,
+   1.0002000331878662,
+   0.9977999925613403
+  ],
+  "rel_mean_pct": 0.56,
+  "rel_p99_pct": 3.43,
+  "mean_abs_8bit": 0.27,
+  "p99_8bit": 2.0,
+  "max_8bit": 53.0
+ }
+}
