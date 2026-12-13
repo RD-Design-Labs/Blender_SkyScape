@@ -127,3 +127,21 @@ def test_radiance_is_finite_and_non_negative(multiple):
         assert np.all(np.isfinite(rgb)) and np.all(rgb >= 0.0), f"sun {sun_deg} deg"
         disc = np.array(sun_disc_radiance(params, math.radians(sun_deg)))
         assert np.all(np.isfinite(disc)) and np.all(disc >= 0.0), f"disc at sun {sun_deg} deg"
+
+
+@pytest.mark.parametrize("multiple", [False, True], ids=["ss", "ms"])
+@pytest.mark.parametrize("sun_deg", [-6.0, -1.0, 0.8, 20.0])
+def test_interpolated_rows_do_not_depend_on_the_call(multiple, sun_deg):
+    """A direction in a many-directions-per-elevation row gets the same value whatever else is in the call (the mu
+    nodes are fixed per elevation and sun), so tiles and pieces of a table evaluated separately cannot seam."""
+    params = AtmosphereParams(0.0, 1.0, 1.0, 1.0, multiple)
+    view_el = np.radians(np.array([-3.0, 0.4, 2.0, 11.0, 35.0, 70.0]))
+    az_full = (np.arange(256) + 0.5) / 256 * np.pi
+    az_part = az_full[96:160][::-1]  # a narrower, reversed slice of the same columns, still > 48 per elevation
+    sun = math.radians(sun_deg)
+    full = sky_radiance(params, sun, *np.meshgrid(view_el, az_full, indexing="ij"))[:, 96:160][:, ::-1]
+    extra = np.radians(np.array([5.0, 50.0]))  # other rows in the call change its shape and its mu range
+    el_part = np.concatenate([view_el, extra])
+    part = sky_radiance(params, sun, *np.meshgrid(el_part, az_part, indexing="ij"))[: view_el.size]
+    rel = np.abs(part - full).max(axis=-1) / np.maximum(full.max(axis=-1), REL_FLOOR)
+    assert rel.max() <= 1e-4, f"worst {rel.max():.2e}"

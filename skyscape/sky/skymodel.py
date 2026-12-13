@@ -155,38 +155,65 @@ def _ss_phases(mu: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     return rayleigh, mie
 
 
-_CHUNK = 2048  # directions per vectorised block: bounds memory at (chunk, steps, wavelengths)
+# (direction, step) cells per vectorised block. Big enough that numpy's loops, which release the GIL, dominate
+# Python's overhead (tiles are built in threads); small enough to stay in cache. Measured on 64-tile table builds.
+_SS_CELLS = 16384
+_MS_CELLS = 32768
 _MU_NODES = 48  # see _phase_free_sums
+_ROWS_CACHE_MAX = 512  # per-elevation data is cached across calls (table tiles share it) for up to this many elevations
 _SS_NODES_MIN_SUN_RAD = np.radians(0.5)
 
 
-def _phase_free_sums(core, inv: np.ndarray, mu: np.ndarray, rows: int, use_nodes: bool) -> np.ndarray:
-    """``core(k, mu) -> (n, 9)`` (three XYZ sums, phase functions not applied) for directions with elevation index
-    ``inv`` and mu = cos(view, sun).
+def _blocks(rows: int, cols: int, steps: int, cells: int):
+    """Yield (row slice, column slice) blocks of a (rows, cols) direction grid, about ``cells / steps`` each."""
+    cols_per = max(1, min(cols, cells // steps))
+    rows_per = max(1, cells // (cols_per * steps))
+    for r in range(0, rows, rows_per):
+        for c in range(0, cols, cols_per):
+            yield slice(r, r + rows_per), slice(c, c + cols_per)
+
+
+def _exact_sums(core, inv: np.ndarray, mu: np.ndarray) -> np.ndarray:
+    """``core`` at each (elevation index, mu) pair exactly, shape (n, 9). Directions of the same elevation are grouped
+    into the rows of a grid (rows of equal length together), so per-elevation data is shared, not copied per direction."""
+    order = np.argsort(inv, kind="stable")
+    rows, start, counts = np.unique(inv[order], return_index=True, return_counts=True)
+    out = np.empty((mu.size, 9))
+    for count in np.unique(counts):
+        sel = np.flatnonzero(counts == count)
+        idx = order[start[sel, None] + np.arange(count)]  # (rows of this length, count) original positions
+        out[idx.ravel()] = core(rows[sel], mu[idx]).reshape(-1, 9)
+    return out
+
+
+def _phase_free_sums(
+    core, inv: np.ndarray, mu: np.ndarray, lo: np.ndarray, hi: np.ndarray, use_nodes: bool
+) -> np.ndarray:
+    """``core(k, mu) -> (R, M, 9)`` (three XYZ sums, phase functions not applied) for elevation indices ``k`` (R,) and
+    mu = cos(view, sun) (R, M), evaluated for directions with elevation index ``inv`` and mu ``mu``, shape (n, 9).
 
     For a fixed view elevation and sun, the sums along the view ray depend on the azimuth only through mu, and smoothly
     (the sharp aerosol forward peak is in the phase function, applied afterwards, exactly). With ``use_nodes``, an
     elevation with more than ``_MU_NODES`` directions (a table row) is evaluated at ``_MU_NODES`` mu values evenly
-    spanning its directions and interpolated linearly, about 5x faster for a 256-column row; others are evaluated
-    exactly. Measured against exact evaluation on 256 x 128 grids (largest error over a pixel's channels, relative to
-    its brightest channel): multiple scattering at most 0.62% with the sun below the horizon (the Earth's shadow edge),
+    spanning the elevation's whole azimuth range, ``lo`` (azimuth pi) to ``hi`` (azimuth 0), and interpolated linearly,
+    about 5x faster for a 256-column row; others are evaluated exactly. The nodes depend only on the elevation and the
+    sun, never on the rest of the call, so a direction gets the same value in any call that makes its row dense.
+    Measured against exact evaluation on 256 x 128 grids (largest error over a pixel's channels, relative to its
+    brightest channel): multiple scattering at most 0.62% with the sun below the horizon (the Earth's shadow edge),
     0.02% from 0.5 degrees up; single scattering 0.08% from 0.5 degrees up, but far worse below the horizon (each
     segment's shadow test is a step in mu), so single scattering only uses nodes with the sun 0.5 degrees up or more."""
-    counts = np.bincount(inv, minlength=rows)
-    dense = counts > _MU_NODES if use_nodes else np.zeros(rows, dtype=bool)
+    counts = np.bincount(inv, minlength=lo.size)
+    dense = counts > _MU_NODES if use_nodes else np.zeros(lo.size, dtype=bool)
     if not dense.any():
-        return core(inv, mu)
+        return _exact_sums(core, inv, mu)
     out = np.empty((mu.size, 9))
     sparse_q = ~dense[inv]
     if sparse_q.any():
-        out[sparse_q] = core(inv[sparse_q], mu[sparse_q])
-    lo, hi = np.full(rows, np.inf), np.full(rows, -np.inf)
-    np.minimum.at(lo, inv, mu)
-    np.maximum.at(hi, inv, mu)
+        out[sparse_q] = _exact_sums(core, inv[sparse_q], mu[sparse_q])
     dense_rows = np.flatnonzero(dense)
     node_mu = lo[dense_rows, None] + (hi - lo)[dense_rows, None] * np.linspace(0.0, 1.0, _MU_NODES)
-    nodes = core(np.repeat(dense_rows, _MU_NODES), node_mu.ravel()).reshape(dense_rows.size, _MU_NODES, 9)
-    row_pos = np.zeros(rows, dtype=np.int64)
+    nodes = core(dense_rows, node_mu)  # (dense rows, nodes, 9)
+    row_pos = np.zeros(lo.size, dtype=np.int64)
     row_pos[dense_rows] = np.arange(dense_rows.size)
     q = np.flatnonzero(dense[inv])
     k = inv[q]
@@ -199,20 +226,18 @@ def _phase_free_sums(core, inv: np.ndarray, mu: np.ndarray, rows: int, use_nodes
     return out
 
 
-def _ss_sky_xyz(params: AtmosphereParams, sun_elevation_rad: float, elev: np.ndarray, az: np.ndarray) -> np.ndarray:
-    """``single_scattering`` + ``spec_to_xyz`` for view directions at or above the horizon (flat arrays), shape (n, 3).
+def _mu_range(ce: np.ndarray, se: np.ndarray, cs: float, ss: float) -> tuple[np.ndarray, np.ndarray]:
+    """mu = cos(view, sun) at azimuth pi and 0 from the sun, for view elevations with cosines/sines ``ce``/``se``."""
+    return -ce * cs + se * ss, ce * cs + se * ss
 
-    Vectorised by structure: heights, densities and view-ray optical depth depend on the view elevation only, so they
-    are computed once per distinct elevation; the azimuth and the sun enter through mu = cos(view, sun), which fixes
-    the cosine between each segment's position and the sun. The sun's optical depth keeps Blender's 8-node quadrature.
-    """
+
+@lru_cache(maxsize=8)
+def _ss_rows(params: AtmosphereParams, elev_bytes: bytes) -> dict:
+    """Single scattering's sun-independent data per view elevation (float64 bytes of the distinct elevations)."""
+    ue = np.frombuffer(elev_bytes)
     altitude = min(max(params.altitude_m, 1.0), 59999.0)
     r0 = _SS_EARTH_RADIUS + altitude
-    ss, cs = np.sin(sun_elevation_rad), np.cos(sun_elevation_rad)
     scale = np.array([params.air_density, params.aerosol_density, params.ozone_density])
-    ext = np.stack([_SS_RAYLEIGH_COEFF, np.full_like(_SS_RAYLEIGH_COEFF, 1.11 * _SS_MIE_COEFF), _SS_OZONE_COEFF])
-
-    ue, inv = np.unique(elev, return_inverse=True)
     se, ce = np.sin(ue), np.cos(ue)
     b = 2.0 * r0 * se
     seg = (-b + np.sqrt(b * b - 4.0 * (r0 * r0 - _SS_ATMOSPHERE_RADIUS**2))) / 2.0 / _SS_STEPS  # (m,)
@@ -220,40 +245,100 @@ def _ss_sky_xyz(params: AtmosphereParams, sun_elevation_rad: float, elev: np.nda
     r = np.sqrt(r0 * r0 + 2.0 * r0 * se[:, None] * t + t * t)  # |P|
     density = np.stack(_ss_densities(r - _SS_EARTH_RADIUS), axis=-1) * scale  # (m, steps, 3)
     depth = np.cumsum(density * seg[:, None, None], axis=1)  # optical depth up to and including each segment
-    to_xyz_r = (_SS_IRRADIANCE * _SS_RAYLEIGH_COEFF)[:, None] * _SS_CMF_XYZ * _SS_STEP_LAMBDA  # (wavelengths, 3)
-    to_xyz_m = (_SS_IRRADIANCE * _SS_MIE_COEFF)[:, None] * _SS_CMF_XYZ * _SS_STEP_LAMBDA
+    return {
+        "r0": r0, "se": se, "ce": ce, "t": t, "r": r,
+        "r2_minus_earth2": (r * r - _SS_EARTH_RADIUS**2).astype(np.float32),
+        "depth": np.moveaxis(depth, -1, 0).astype(np.float32),  # (3, m, steps)
+        "w_rm": (density[..., 0:2] * seg[:, None, None]).astype(np.float32),  # (m, steps, 2): Rayleigh, Mie
+    }
 
-    def core(kq: np.ndarray, muq: np.ndarray) -> np.ndarray:
-        out = np.zeros((muq.size, 9))
-        for lo in range(0, muq.size, _CHUNK):
-            k = kq[lo : lo + _CHUNK]
-            rk = r[k]
-            p_dot_sun = r0 * ss + t[k] * muq[lo : lo + _CHUNK, None]  # (c, steps)
-            if ss < 0.0:  # surface_intersection: only a downward (world z) sun can be blocked
-                lit = (2.0 * p_dot_sun) ** 2 - 4.0 * (rk * rk - _SS_EARTH_RADIUS**2) < 0.0
-            else:
-                lit = np.ones(p_dot_sun.shape, dtype=bool)
+
+_SS_TO_XYZ_R = ((_SS_IRRADIANCE * _SS_RAYLEIGH_COEFF)[:, None] * _SS_CMF_XYZ * _SS_STEP_LAMBDA).astype(np.float32)
+_SS_TO_XYZ_M = ((_SS_IRRADIANCE * _SS_MIE_COEFF)[:, None] * _SS_CMF_XYZ * _SS_STEP_LAMBDA).astype(np.float32)
+_SS_EXT = np.stack(
+    [_SS_RAYLEIGH_COEFF, np.full_like(_SS_RAYLEIGH_COEFF, 1.11 * _SS_MIE_COEFF), _SS_OZONE_COEFF]
+).astype(np.float32)  # (3 densities, wavelengths)
+_SS_NEG_EXT = -_SS_EXT
+_SS_QUAD_NODES_32 = _SS_QUAD_NODES.astype(np.float32)
+_SS_QUAD_WEIGHTS_32 = _SS_QUAD_WEIGHTS.astype(np.float32)
+_SS_EARTH2_32 = np.float32(_SS_EARTH_RADIUS**2)
+_SS_MIN_HEIGHT = -5e4  # m: a path to the sun this deep in the Earth is black anyway; keeps float32 densities finite
+
+
+def _ss_sky_xyz(params: AtmosphereParams, sun_elevation_rad: float, elev: np.ndarray, az: np.ndarray) -> np.ndarray:
+    """``single_scattering`` + ``spec_to_xyz`` for view directions at or above the horizon (flat arrays), shape (n, 3).
+
+    Vectorised by structure: heights, densities and view-ray optical depth depend on the view elevation only, so they
+    are computed once per distinct elevation (and cached across calls); the azimuth and the sun enter through
+    mu = cos(view, sun), which fixes the cosine between each segment's position and the sun. The sun's optical depth
+    keeps Blender's 8-node quadrature. View-ray geometry is float64; quadrature heights (computed without cancellation),
+    densities, attenuation and sums are float32, as in Blender.
+    A path to the sun through the Earth (Blender only tests that when the sun is below the world horizon) is clamped
+    to ``_SS_MIN_HEIGHT``: its attenuation still underflows to 0, as in Blender.
+    """
+    ss, cs = np.sin(sun_elevation_rad), np.cos(sun_elevation_rad)
+    scale = np.array([params.air_density, params.aerosol_density, params.ozone_density], dtype=np.float32)
+    ue, inv = np.unique(elev, return_inverse=True)
+    rows = (_ss_rows if ue.size <= _ROWS_CACHE_MAX else _ss_rows.__wrapped__)(params, ue.tobytes())
+    r0, t_rows, r_rows = rows["r0"], rows["t"], rows["r"]
+
+    def core(k: np.ndarray, mu: np.ndarray) -> np.ndarray:
+        out = np.zeros((*mu.shape, 9))
+        for rs, cs_ in _blocks(*mu.shape, _SS_STEPS, _SS_CELLS):
+            kk = k[rs]
+            rk = r_rows[kk][:, None]  # (r, 1, steps)
+            p_dot_sun = r0 * ss + t_rows[kk][:, None] * mu[rs, cs_][..., None]  # (r, c, steps)
             # ray_optical_depth(P, sun): distance to the top of the atmosphere, then the quadrature along it
             bl = 2.0 * p_dot_sun
             length = (-bl + np.sqrt(bl * bl - 4.0 * (rk * rk - _SS_ATMOSPHERE_RADIUS**2))) / 2.0
-            light = np.zeros((*length.shape, 3))
-            for node, weight in zip(_SS_QUAD_NODES, _SS_QUAD_WEIGHTS, strict=True):
-                d = node * length
-                height = np.sqrt(rk * rk + 2.0 * d * p_dot_sun + d * d) - _SS_EARTH_RADIUS
-                for j, dens in enumerate(_ss_densities(height)):
-                    light[..., j] += dens * weight
-            total = depth[k] + scale * light * length[..., None]
-            attenuation = np.exp(-(total @ ext)) * lit[..., None]  # (c, steps, wavelengths)
-            segk = seg[k][:, None]
-            out[lo : lo + _CHUNK, 0:3] = (np.einsum("csw,cs->cw", attenuation, density[k, :, 0]) * segk) @ to_xyz_r
-            out[lo : lo + _CHUNK, 3:6] = (np.einsum("csw,cs->cw", attenuation, density[k, :, 1]) * segk) @ to_xyz_m
+            shape = length.shape
+            # surface_intersection: only a downward (world z) sun can be blocked, and blocked cells are black. When
+            # most cells are blocked (deep twilight) only the lit ones are evaluated; otherwise blocked ones are masked.
+            blocked = (bl * bl - 4.0 * (rk * rk - _SS_EARTH_RADIUS**2) >= 0.0) if ss < 0.0 else None
+            cells = np.flatnonzero(~blocked) if blocked is not None and blocked.mean() > 0.5 else None
+
+            def lit(a: np.ndarray, shape: tuple = shape, cells: np.ndarray | None = cells) -> np.ndarray:
+                flat = np.broadcast_to(a, shape).ravel()
+                return flat if cells is None else flat[cells]
+
+            # Quadrature heights in float32 without cancellation: |P + d sun|^2 - R^2 = (|P|^2 - R^2) + d (2 P.sun + d).
+            # Arrays are flat over the (lit) cells with the quadrature node and wavelength axes first, so numpy's inner
+            # loops run over whole blocks (and the small contractions use einsum: BLAS is much slower at these shapes).
+            length32 = lit(length).astype(np.float32)
+            d = _SS_QUAD_NODES_32[:, None] * length32  # (8, cells)
+            x = d * (lit(bl).astype(np.float32) + d)
+            x += lit(rows["r2_minus_earth2"][kk][:, None])
+            h = x / (np.sqrt(np.maximum(x + _SS_EARTH2_32, 0.0)) + np.float32(_SS_EARTH_RADIUS))
+            np.maximum(h, np.float32(_SS_MIN_HEIGHT), out=h)
+            light_r = np.einsum("j,jn->n", _SS_QUAD_WEIGHTS_32, np.exp(h * np.float32(-1.0 / _SS_RAYLEIGH_SCALE)))
+            light_m = np.einsum("j,jn->n", _SS_QUAD_WEIGHTS_32, np.exp(h * np.float32(-1.0 / _SS_MIE_SCALE)))
+            ozone = np.abs(h - np.float32(25000.0), out=h)
+            ozone *= np.float32(-1.0 / 15000.0)
+            ozone += np.float32(1.0)
+            light_o = np.einsum("j,jn->n", _SS_QUAD_WEIGHTS_32, np.maximum(ozone, np.float32(0.0), out=ozone))
+            total = np.empty((3, length32.size), dtype=np.float32)
+            for j, light in enumerate((light_r, light_m, light_o)):
+                np.multiply(light, length32, out=total[j])
+                total[j] *= scale[j]
+                total[j] += lit(rows["depth"][j, kk][:, None])
+            if blocked is not None and cells is None:
+                total[0][blocked.ravel()] = np.float32(1e30)  # exp(-1e30 * extinction) = 0
+            attenuation = np.einsum("jw,jn->wn", _SS_NEG_EXT, total)  # (wavelengths, cells)
+            np.exp(attenuation, out=attenuation)
+            if cells is not None:
+                full = np.zeros((attenuation.shape[0], length.size), dtype=np.float32)
+                full[:, cells] = attenuation
+                attenuation = full
+            # sum over the view-ray segments with Rayleigh and Mie weights: (wavelengths, r, c, 2)
+            spectra = np.matmul(attenuation.reshape(-1, *shape), rows["w_rm"][kk])
+            n = shape[0] * shape[1]
+            out[rs, cs_, 0:3] = (spectra[..., 0].reshape(-1, n).T @ _SS_TO_XYZ_R).reshape(*shape[:2], 3)
+            out[rs, cs_, 3:6] = (spectra[..., 1].reshape(-1, n).T @ _SS_TO_XYZ_M).reshape(*shape[:2], 3)
         return out
 
-    mu = ce[inv] * np.cos(az) * cs + se[inv] * ss  # cos(view, sun) with the sun at azimuth 0
-    # A path to the sun through the Earth (Blender only tests that when the sun is below the world horizon) takes
-    # densities at large negative heights, which overflow to inf: the attenuation is then exp(-inf) = 0, as in Blender.
-    with np.errstate(over="ignore"):
-        sums = _phase_free_sums(core, inv, mu, ue.size, use_nodes=sun_elevation_rad >= _SS_NODES_MIN_SUN_RAD)
+    mu = rows["ce"][inv] * np.cos(az) * cs + rows["se"][inv] * ss  # cos(view, sun) with the sun at azimuth 0
+    lo, hi = _mu_range(rows["ce"], rows["se"], cs, ss)
+    sums = _phase_free_sums(core, inv, mu, lo, hi, use_nodes=sun_elevation_rad >= _SS_NODES_MIN_SUN_RAD)
     phase_r, phase_m = _ss_phases(mu)
     return phase_r[:, None] * sums[:, 0:3] + phase_m[:, None] * sums[:, 3:6]
 
@@ -401,21 +486,17 @@ def _ms_sun_direction(elevation_rad: float) -> np.ndarray:
     return np.array([-np.sqrt(1.0 - c * c), 0.0, c])
 
 
-def _ms_sky_xyz(params: AtmosphereParams, sun_elevation_rad: float, elev: np.ndarray, az: np.ndarray) -> np.ndarray:
-    """``get_inscattering`` + ``spectral_to_xyz`` for any view direction (flat arrays), shape (n, 3).
+@lru_cache(maxsize=8)
+def _ms_rows(params: AtmosphereParams, elev_bytes: bytes) -> dict:
+    """Multiple scattering's sun-independent data per view elevation (float64 bytes of the distinct elevations).
 
-    Vectorised by structure, as ``_ss_sky_xyz``: everything along a view ray but the sun lookups depends on the view
-    elevation only, and the phase functions factor out of the sum over steps, so per (direction, step) only the
-    transmittance-table lookups and the multiple-scattering fit remain. Same arithmetic as Blender's loop.
-    """
+    Per (elevation, step): the step's distance and radius, its transmittance-table row pair, and the step weights
+    folded with the spectral-to-XYZ matrix (elevations, steps x 4 spectral channels, XYZ)."""
+    ue = np.frombuffer(elev_bytes)
     air, aerosol, ozone = params.air_density, params.aerosol_density, params.ozone_density
     lut = _ms_transmittance_lut(air, aerosol, ozone)  # (64, 256, 4)
     altitude_km = min(max(params.altitude_m, 1.0), 99999.0) / 1000.0
     r0 = _MS_EARTH_RADIUS + altitude_km
-    sun = _ms_sun_direction(sun_elevation_rad)
-    ss, cs = sun[2], -sun[0]
-
-    ue, inv = np.unique(elev, return_inverse=True)
     se, ce = np.sin(ue), np.cos(ue)
     origin = np.array([0.0, 0.0, r0])
     # Distances depend on the elevation only. They are computed in float32 like Blender: near the ground,
@@ -447,36 +528,70 @@ def _ms_sky_xyz(params: AtmosphereParams, sun_elevation_rad: float, elev: np.nda
     ground_k = (
         (1.0 / (4.0 * np.pi)) * omega[..., None] * (_MS_GROUND_ALBEDO / np.pi) * (sun_col[0] / t_sun_at_sample)
     )  # times T_to_ground(cos) * cos gives L_ground
-
-    fit_xyz = (w_ms * _MS_MS_FIT) @ _MS_SPECTRAL_XYZ  # (m, steps, 3): times the fit's scalar factor
     w_ground = w_ms * ground_k  # times T_to_ground(cos) * cos
-    lut_flat = lut.reshape(-1, 4)
 
-    def core(kq: np.ndarray, muq: np.ndarray) -> np.ndarray:
-        out = np.empty((muq.size, 9))
-        for lo in range(0, muq.size, _CHUNK):
-            k = kq[lo : lo + _CHUNK]
-            c = (r0 * ss + t[k] * muq[lo : lo + _CHUNK, None]) / dist[k]  # dot(zenith at each step's sample, sun)
+    def to_xyz(w: np.ndarray) -> np.ndarray:  # (m, steps, 4) -> (m, steps * 4, 3): each (step, channel)'s XYZ
+        return (w[..., None] * _MS_SPECTRAL_XYZ).reshape(w.shape[0], -1, 3).astype(np.float32)
+
+    return {
+        "r0": r0, "se": se, "ce": ce, "t": t, "dist": dist,
+        "row1": y1 * _MS_LUT_X, "row2": y2 * _MS_LUT_X, "fy": fy.astype(np.float32),
+        "w_ma": np.concatenate([to_xyz(w_mol), to_xyz(w_aer)], axis=-1),  # (m, steps * 4, 6)
+        "w_g": to_xyz(w_ground),  # (m, steps * 4, 3)
+        "fit": ((w_ms * _MS_MS_FIT) @ _MS_SPECTRAL_XYZ).astype(np.float32),  # (m, steps, 3): times the fit's factor
+        "lut": lut.reshape(-1, 4).astype(np.float32),  # (64 * 256, 4)
+        "lut0": lut[0].astype(np.float32),  # (256, 4): lookup_transmittance_at_ground
+    }
+
+
+def _ms_sky_xyz(params: AtmosphereParams, sun_elevation_rad: float, elev: np.ndarray, az: np.ndarray) -> np.ndarray:
+    """``get_inscattering`` + ``spectral_to_xyz`` for any view direction (flat arrays), shape (n, 3).
+
+    Vectorised by structure, as ``_ss_sky_xyz``: everything along a view ray but the sun lookups depends on the view
+    elevation only (computed once per distinct elevation and cached across calls), and the phase functions factor out
+    of the sum over steps, so per (direction, step) only the transmittance-table lookups and the multiple-scattering
+    fit remain. Same arithmetic as Blender's loop; the lookups and sums run in float32, as in Blender.
+    """
+    sun = _ms_sun_direction(sun_elevation_rad)
+    ss, cs = sun[2], -sun[0]
+    ue, inv = np.unique(elev, return_inverse=True)
+    rows = (_ms_rows if ue.size <= _ROWS_CACHE_MAX else _ms_rows.__wrapped__)(params, ue.tobytes())
+    r0, t_rows, dist_rows, lut, lut0 = rows["r0"], rows["t"], rows["dist"], rows["lut"], rows["lut0"]
+
+    def core(k: np.ndarray, mu: np.ndarray) -> np.ndarray:
+        out = np.empty((*mu.shape, 9))
+        for rs, cs_ in _blocks(*mu.shape, _MS_IN_SCATTERING_STEPS, _MS_CELLS):
+            kk = k[rs]
+            # dot(zenith at each step's sample, sun), (r, c, steps)
+            c = (r0 * ss + t_rows[kk][:, None] * mu[rs, cs_][..., None]) / dist_rows[kk][:, None]
             x = (_MS_LUT_X - 1) * np.clip(c * 0.5 + 0.5, 0.0, 1.0)  # lookup_transmittance
-            x1 = x.astype(np.int64)
+            x1 = x.astype(np.intp)
             x2 = np.minimum(x1 + 1, _MS_LUT_X - 1)
-            fx = (x - x1)[..., None]
-            fyk = fy[k][..., None]
-            row1, row2 = y1[k] * _MS_LUT_X, y2[k] * _MS_LUT_X
-            t_sun = (lut_flat[row1 + x1] * (1.0 - fx) + lut_flat[row1 + x2] * fx) * (1.0 - fyk) + (
-                lut_flat[row2 + x1] * (1.0 - fx) + lut_flat[row2 + x2] * fx
-            ) * fyk
-            t_to_ground = lut[0, x1] * (1.0 - fx) + lut[0, x2] * fx  # lookup_transmittance_at_ground
-            fit = 1.0 / (1.0 + 5.0 * np.exp(-17.92 * c))
-            out[lo : lo + _CHUNK, 0:3] = np.einsum("csw,csw->cw", w_mol[k], t_sun) @ _MS_SPECTRAL_XYZ
-            out[lo : lo + _CHUNK, 3:6] = np.einsum("csw,csw->cw", w_aer[k], t_sun) @ _MS_SPECTRAL_XYZ
-            out[lo : lo + _CHUNK, 6:9] = np.einsum(
-                "csw,csw->cw", w_ground[k], t_to_ground * c[..., None]
-            ) @ _MS_SPECTRAL_XYZ + np.einsum("cs,csx->cx", fit, fit_xyz[k])
+            fx = (x - x1).astype(np.float32)
+            row1, row2 = rows["row1"][kk][:, None], rows["row2"][kk][:, None]
+            # bilinear transmittance to the sun, (r, c, steps, 4): gathers of whole 4-channel rows are the fast kind
+            fx4 = fx[..., None]
+            lo = lut.take(row1 + x1, axis=0)
+            lo += (lut.take(row1 + x2, axis=0) - lo) * fx4
+            hi = lut.take(row2 + x1, axis=0)
+            hi += (lut.take(row2 + x2, axis=0) - hi) * fx4
+            t_sun = lo
+            t_sun += (hi - lo) * rows["fy"][kk][:, None, :, None]
+            c32 = c.astype(np.float32)
+            t_ground = lut0.take(x1, axis=0)
+            t_ground += (lut0.take(x2, axis=0) - t_ground) * fx4
+            t_ground *= c32[..., None]
+            fit = 1.0 / (1.0 + 5.0 * np.exp(np.float32(-17.92) * c32))
+            n_r, n_c = c.shape[:2]
+            out[rs, cs_, 0:6] = np.matmul(t_sun.reshape(n_r, n_c, -1), rows["w_ma"][kk])
+            out[rs, cs_, 6:9] = np.matmul(t_ground.reshape(n_r, n_c, -1), rows["w_g"][kk]) + np.matmul(
+                fit, rows["fit"][kk]
+            )
         return out
 
-    mu = ce[inv] * np.cos(az) * cs + se[inv] * ss  # ray . sun, the sun at azimuth 0
-    sums = _phase_free_sums(core, inv, mu, ue.size, use_nodes=True)
+    mu = rows["ce"][inv] * np.cos(az) * cs + rows["se"][inv] * ss  # ray . sun, the sun at azimuth 0
+    lo, hi = _mu_range(rows["ce"], rows["se"], cs, ss)
+    sums = _phase_free_sums(core, inv, mu, lo, hi, use_nodes=True)
     cos_theta = -mu  # get_inscattering's dot(-ray_dir, sun_dir)
     mol_phase = (3.0 / 16.0 / np.pi) * (1.0 + cos_theta * cos_theta)
     den = 1.0 + _MS_G * _MS_G + 2.0 * _MS_G * cos_theta
