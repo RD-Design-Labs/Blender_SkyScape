@@ -7,7 +7,8 @@ tree. Animation renders only see a value written by a frame handler if the handl
 
 Units per field: directions are unit vectors in world space (dimensionless); ``celestial_pole``/``celestial_x``/
 ``celestial_y``/``celestial_z`` are the unit axes of the celestial frame in world space; ``night_factor`` is 0..1;
-``sun_disc_bottom_rgb``, ``sun_disc_top_rgb`` and ``cloud_sun_rgb`` are linear RGB radiances; ``cloud_clock_s`` is seconds;
+``sun_disc_bottom_rgb``, ``sun_disc_top_rgb`` and ``cloud_sun_rgb`` are linear RGB radiances; ``cloud_clock_s`` is seconds
+(a record of the cloud clock: no shader reads it, the ``cloud<slot>_`` values are computed from it);
 ``planet_<name>_strength`` is a dimensionless brightness multiplier; ``table_fade_per_rad`` is log radiance per radian of
 sun elevation below the sky table; ``earth_limb_rad`` is the (negative) elevation of the Earth's limb.
 

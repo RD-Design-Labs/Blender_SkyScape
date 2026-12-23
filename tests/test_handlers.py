@@ -21,7 +21,7 @@ from skyscape.constants import OWNED_PROP  # isort: skip
 from skyscape.sky import driver  # isort: skip
 from skyscape.sky.night_nodes import forget_star_image  # isort: skip
 from skyscape.sky import cloud_nodes, table_image, world_nodes  # isort: skip
-from skyscape.sky.runtime import FIELDS, PREFIX, write_runtime  # isort: skip
+from skyscape.sky.runtime import FIELDS, PREFIX  # isort: skip
 from skyscape.sky.scene_setup import find_owned, remove_sky  # isort: skip
 
 pytestmark = pytest.mark.blender
@@ -425,8 +425,8 @@ def test_two_scenes_keep_their_own_time(ui_scene):
 
 
 def test_sky_scene_mode_writes_to_the_user_scene(ui_scene, monkeypatch):
-    """Sky scene mode: the runtime values live on the user's scene only, and both the world and the cloud-shadow plane
-    (an object of the Sky scene, rendered as the user scene's Background Set) read them from there."""
+    """Sky scene mode: the runtime values live on the user's scene only, and the world reads them from
+    there. The cloud-shadow plane, an object of the Sky scene rendered as the user scene's Background Set, carries its own."""
     s = ui_scene.skyscape
     s.condition = 0.7
     bpy.ops.skyscape.create_sky()
@@ -444,18 +444,18 @@ def test_sky_scene_mode_writes_to_the_user_scene(ui_scene, monkeypatch):
     print(f"sky scene mode zenith ({time.perf_counter() - start:.1f} s) 06:00 {dawn:.5f} 12:00 {noon:.5f}")
     assert noon > 1.5 * dawn
 
-    # The shadow plane: only the user scene's cloud clock changes between two renders of the ground; the shadows move.
+    # The shadow plane: only the cloud clock changes between two renders of the ground; the shadows move.
     assert handle.shadow_plane["skyscape_layer_count"] >= 1
     altitude = handle.shadow_plane["skyscape_base_altitude_m"]
     objects = [_ground(ui_scene), _camera(ui_scene, (0.0, 0.0, altitude * 0.5), (0.0, 0.0, 0.0), angle_deg=120.0, clip_end_m=altitude * 4.0)]
-    driver.update_sky_time(handle, s)  # centre the plane over the new camera
-    monkeypatch.setattr(driver, "update_sky_time", lambda *a, **k: None)  # nothing but the writes below changes now
     _cycles(ui_scene, samples=8)
     start = time.perf_counter()
     try:
         renders = []
         for clock in (0.0, 3000.0):  # Cycles is deterministic: the same values render the same pixels (a repeat measured 0.0000)
-            write_runtime(ui_scene, {"cloud_clock_s": clock})
+            # the source of the clock, not one update: a render runs the frame handler, which moves the sky again
+            monkeypatch.setattr(driver, "manual_simulated_seconds", lambda settings, clock=clock: clock)
+            driver.update_sky_time(handle, s)  # same sun: only the clouds move
             renders.append(_render_still(ui_scene, 48, 48))
         handle.shadow_plane.hide_render = True
         bare = _luminance(_render_still(ui_scene, 48, 48))
@@ -467,7 +467,7 @@ def test_sky_scene_mode_writes_to_the_user_scene(ui_scene, monkeypatch):
     print(f"ground renders {time.perf_counter() - start:.1f} s: clock 0 {_luminance(renders[0]):.4f} clock 3000 {_luminance(renders[1]):.4f} "
           f"no plane {bare:.4f} | mean pixel change {change:.4f}")
     assert bare > 1.1 * _luminance(renders[0])  # the plane casts cloud shadow
-    assert change > 0.05  # and the shadows follow the clock written to the user scene
+    assert change > 0.05  # and the shadows follow the clock
     assert _rt_keys(handle.scene) == []
 
 
@@ -527,6 +527,27 @@ def test_undo_and_redo_of_an_atmosphere_change_keep_the_table_filled(addon):
         assert tables and {i.name for i in tables}.isdisjoint(first)
         assert all(table_image.table_pixels_present(i) for i in tables), "redo brought back a blank sky table"
         assert _noise() > 0.0, "redo brought back a blank cloud noise"
+    finally:
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+
+
+def test_undo_of_remove_sky_brings_the_cloud_noise_back(addon):
+    """Remove Sky deletes the generated noise images and an undo brings them back blank: the undo handler refills them."""
+    try:
+        bpy.ops.ed.undo_push(message="start")
+        bpy.ops.skyscape.create_sky()
+        bpy.ops.ed.undo_push(message="create sky")
+        names = (cloud_nodes.NOISE_IMAGE, cloud_nodes.SHADOW_NOISE_IMAGE)
+        assert all(n in bpy.data.images for n in names)
+        bpy.ops.skyscape.remove_sky()
+        assert not any(n in bpy.data.images for n in names)  # otherwise this test would prove nothing
+        bpy.ops.ed.undo_push(message="remove sky")
+        assert bpy.ops.ed.undo() == {"FINISHED"}
+        for name in names:
+            image = bpy.data.images[name]
+            pixels = np.empty(len(image.pixels), dtype=np.float32)
+            image.pixels.foreach_get(pixels)
+            assert pixels[::4].std() > 0.05, f"undo brought back a blank {name}"
     finally:
         bpy.ops.wm.read_factory_settings(use_empty=True)
 

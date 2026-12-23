@@ -255,3 +255,36 @@ the working space (in ACEScg, blue hour red 0.47x); the night kept the -12 deg t
 colour with no cut at the Earth's limb (summed 21-44% too bright). Real reference photos: none in the repo, so none are beside the
 sheets. Sheets made by scratch scripts (`t7_pano.py`, `t7_compose.py`, output-redirected copies of `render_validation_matrix.py` and
 `render_tier_compare.py`); scratch is not committed. The viewport benchmark was re-run after Task 7a and the final-review fixes (2026-12-13, same machine, method and scene copy; see the last column of the timelapse table and the Standard frame-split row): Draft 439 / 399 and Standard 707 / 653 ms per frame against 415 / 407 and 702 / 656 before 7a, so the about 25 scalar math nodes 7a added per pixel (disc ramp, night fade) and the alpha multiply are within the run-to-run spread; the frame split moved from 528 to 546 ms total (redraw 479 to 497 ms, the scene's own heavy frames dominate: redraws 83 to 1204 ms), the probe refresh fired on 7 of 12 frames. The "none" row read 29 ms this time (44 before) with a p95 above 300 ms: that is the scene alone with no frame change, unaffected by the add-on. Sky table build in the GUI run: Draft 3.45 s cold / 3.35 s warm, Standard 1.54 / 1.33 s; sky table build in background Blender 3.6 s Draft / 1.7 s Standard (Rec.709), 3.6 / 1.5 s (ACEScg).
+
+## Performance pass: `main` against `feature/perf-pass` (2026-12-23)
+Owner's laptop (integrated AMD Radeon), Blender 5.1.1. The old shadow plane hangs this GPU's driver under Vulkan, so old GPU numbers
+are the ones recorded earlier in this file, not new runs.
+
+Python time (background Blender, median, `main` and the branch timed one after the other):
+
+| Action | `main` | branch |
+|---|---|---|
+| Sky condition slider, one step | 1876 ms | 122 ms |
+| Seed | 1888 ms | 120 ms |
+| Elevation | 1735 ms | 118 ms |
+| Create Sky | 2998 ms | 2355 ms |
+| Time, one minute | 1.5 ms | 1.9 ms |
+| Timelapse frame | 2.9 ms | 3.2 ms |
+
+Rendered viewport (`scripts/benchmark_viewport.py`, `scratch/Tester_001_copy.blend`, 12 frames, median):
+
+| Row | earlier in this file | branch |
+|---|---|---|
+| scene alone | 29 to 56 ms | 51 ms |
+| Draft, clouds moving | 686 ms (2026-12-12) | 70 ms |
+| Standard, clouds moving | 1075 ms (2026-12-12) | 82 ms |
+| Timelapse Draft | 399 ms (2026-12-13) | 102 ms |
+| Timelapse Standard | 653 ms (2026-12-13) | 105 ms |
+
+A 40-frame Standard timelapse gives the same median on OpenGL and Vulkan, in both scene modes (100 to 103 ms). Hardest view tried (low
+and wide over open ground, Vulkan): about 330 ms per time step and 380 ms per condition step; turning the view there takes about 58 ms.
+Not measured: the RTX desktop.
+
+Look (`renders/perf-pass/`, Cycles on the CPU, top row `main`, bottom row branch, condition 0.2 / 0.4 / 0.6 / 0.8): the clouds and
+shadows are arranged differently for the same seed; coverage, character and softness match by eye. **Looked at by Claude only;
+sign-off is the owner's.** The repo still has no reference photo to compare with.
