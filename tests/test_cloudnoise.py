@@ -23,8 +23,10 @@ def test_noise_repeats_without_a_seam(noise):
     """The step across the image's edge, a line of the noise lattice, is like the step across every other lattice line."""
     cell = cloudnoise.SIZE // cloudnoise.PERIOD
     for axis in (0, 1):
-        across = np.abs(np.roll(noise, -1, axis=axis) - noise).mean(axis=(1 - axis, 2))[cell - 1 :: cell]
+        across = np.abs(np.roll(noise, -1, axis=axis) - noise)[..., :2].mean(axis=(1 - axis, 2))[cell - 1 :: cell]
         assert across[-1] == pytest.approx(across[:-1].mean(), rel=0.25)
+        steps = np.abs(np.roll(noise, -1, axis=axis) - noise)[..., 2:].mean(axis=(1 - axis, 2))  # the warp's own lattice
+        assert steps[-1] < 1.5 * steps.mean()
 
 
 def test_the_two_evolving_fields_are_independent_and_alike(noise):
@@ -32,6 +34,21 @@ def test_the_two_evolving_fields_are_independent_and_alike(noise):
     assert abs(np.corrcoef(a, b)[0, 1]) < 0.06
     assert a.std() == pytest.approx(b.std(), rel=0.06)
     assert a.mean() == pytest.approx(0.5, abs=0.01) and b.mean() == pytest.approx(0.5, abs=0.01)
+
+
+def test_shadow_noise_is_the_noise_read_at_the_warped_place(noise):
+    """Checked at single texels against the definition: R and G at p + 2 warp (BA - 0.5), wrapping round the edges."""
+    warped = cloudnoise.build_shadow_noise(noise)
+    size, per_unit = cloudnoise.SIZE, cloudnoise.SIZE / cloudnoise.PERIOD
+    for y, x in ((0, 0), (5, 1020), (700, 33), (1023, 512)):
+        sx, sy = (np.array([x, y]) + 2.0 * cloudnoise.SHADOW_WARP * per_unit * (noise[y, x, 2:] - 0.5)).tolist()
+        x0, y0 = int(np.floor(sx)), int(np.floor(sy))
+        want = sum(
+            noise[(y0 + j) % size, (x0 + i) % size, :2] * (1 - abs(sx - x0 - i)) * (1 - abs(sy - y0 - j)) for i in (0, 1) for j in (0, 1)
+        )
+        assert warped[y, x, :2] == pytest.approx(want, abs=1e-4)
+    assert np.abs(warped[..., :2] - noise[..., :2]).mean() > 0.02  # it did move
+    assert np.all(warped[..., 2] == 0.0) and np.all(warped[..., 3] == 1.0)
 
 
 @pytest.mark.parametrize("octaves", [4, 6, 8])

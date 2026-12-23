@@ -14,9 +14,11 @@ from skyscape.sky.cloudmodel import CloudKind, CloudLayer, build_sky_state
 bpy = pytest.importorskip("bpy")
 
 from skyscape.sky.cloud_nodes import (  # isort: skip
-    KIND_SHAPE, NO_SHADOW_KINDS, SUN_GAIN, SUN_SAMPLES, build_clouds, clouds_runtime, layers_runtime, shadow_base_m,
+    DRIFT_FOLD, KIND_SHAPE, NO_SHADOW_KINDS, SUN_GAIN, SUN_SAMPLES, build_clouds, clouds_runtime,
+    layers_runtime, shadow_base_m, shadow_layers, shadow_values,
 )
 from skyscape.sky.cloudmodel import MAX_LAYERS  # isort: skip
+from skyscape.sky import cloudnoise  # isort: skip
 from skyscape.sky.lighting import sun_light  # isort: skip
 from skyscape.sky.runtime import FIELDS, LAYER_FIELDS, write_runtime  # isort: skip
 from skyscape.sky.world_nodes import atmosphere_params, build_world, sky_tree, world_runtime  # isort: skip
@@ -40,7 +42,7 @@ _shown: dict[str, tuple] = {}  # world name -> the layers ``_render_zenith`` wri
 def _clouds(world, layers, quality):
     """Cloud slots in ``world`` showing ``layers`` (the slots read them from the scene, not from the nodes)."""
     build_clouds(sky_tree(world), quality)
-    _shown[world.name] = tuple(layers)
+    _shown[world.name] = (tuple(layers), quality)
 
 
 @pytest.fixture
@@ -59,7 +61,7 @@ def _render_zenith(world, size=24, samples=4, fov_deg=60.0, seconds=0.0):
     """Cycles render of the sky straight up at cloud clock ``seconds``. Camera right is world +X, image up is world -Y."""
     scene = bpy.data.scenes.new("cloud render")
     scene.world = world
-    write_runtime(scene, WORLD_VALUES | layers_runtime(_shown.get(world.name, ())) | clouds_runtime(seconds, SUN))  # the world reads the moment from the scene that renders
+    write_runtime(scene, WORLD_VALUES | layers_runtime(*_shown.get(world.name, ((), "draft")), seconds, SUN) | clouds_runtime(seconds, SUN))  # the world reads the moment from the scene that renders
     scene.render.engine = "CYCLES"
     scene.cycles.samples = samples
     scene.cycles.device = "CPU"
@@ -94,31 +96,58 @@ def _signature(tree):
     return len(tree.nodes), len(tree.links)
 
 
+def _coordinate(values, slot, x, y):
+    """(u, v) in noise units of a point (metres east, north), as the shader computes it."""
+    u, v = values[f"cloud{slot}_u"], values[f"cloud{slot}_v"]
+    return np.array([a * x + b * y + c for a, b, c in (u, v)]) * cloudnoise.PERIOD
+
+
 @pytest.mark.parametrize("kind", KINDS)
 def test_each_kind_gives_its_own_values(kind):
-    """What a kind looks like is data on the scene, not nodes: the layer's shape, sheet, light, wind and place."""
+    """What a kind looks like is data on the scene, not nodes: feature size, streaks along the wind, warp, opacity, reach."""
     layer = _layer(kind, coverage=0.4, wind=10.0, from_deg=270.0, altitude=2000.0)
-    values = layers_runtime((layer,))
-    size, stretch, warp, softness, opacity, reach = KIND_SHAPE[kind]
+    values = layers_runtime((layer,), "standard", 0.0, SUN)
+    size, stretch, warp, _softness, opacity, reach = KIND_SHAPE[kind]
     casts = kind not in NO_SHADOW_KINDS
-    assert values["cloud0_pattern"] == (size, stretch, warp)
-    assert values["cloud0_sheet"] == (2000.0, 0.4, softness)
-    assert values["cloud0_light"] == pytest.approx((600.0 * reach, opacity, opacity if casts else 0.0))
-    assert values["cloud0_wind"][:2] == pytest.approx((10.0, 0.0), abs=1e-6)  # from the west: moves east
-    assert values["cloud0_offset"][2] == 0.0
+    origin = _coordinate(values, 0, 0.0, 0.0)
+    assert _coordinate(values, 0, size * stretch, 0.0) - origin == pytest.approx([1.0, 0.0], abs=1e-6)  # along the wind (east)
+    assert _coordinate(values, 0, 0.0, size) - origin == pytest.approx([0.0, 1.0], abs=1e-6)
+    assert values["cloud0_sheet"] == pytest.approx((2000.0, opacity, 2.0 * warp / cloudnoise.PERIOD))
+    toward_sun = _coordinate(values, 0, 0.0, 600.0 * reach * 0.6 / 0.8) - origin  # the sun is north: up the sheet's own depth
+    assert np.array(values["cloud0_step"][:2]) * cloudnoise.PERIOD == pytest.approx(toward_sun, abs=1e-6)
     assert shadow_base_m((layer,)) == (2000.0 if casts else None)
+    assert len(shadow_values((layer,), "standard", 0.0, SUN, [(0.0, 0.0)])) == casts
+
+
+def test_the_pattern_moves_with_the_wind_and_the_shadow_follows_the_sun():
+    """After t seconds the pattern at P is what was at P - wind * t; from the shadow plane, a layer h metres higher is read
+    where the sun ray through P reaches it. Both hold up to a whole repeat of the noise."""
+    low, high = _layer("cumulus", altitude=1500.0), _layer("altocumulus", wind=8.0, from_deg=180.0, altitude=4000.0)
+    then, now = (layers_runtime((low, high), "standard", t, SUN) for t in (0.0, 5000.0))
+    for slot, (to_x, to_y) in enumerate(((10.0, 0.0), (0.0, 8.0))):
+        moved = _coordinate(now, slot, 700.0 + to_x * 5000.0, -300.0 + to_y * 5000.0) - _coordinate(then, slot, 700.0, -300.0)
+        turns = moved / DRIFT_FOLD
+        assert turns == pytest.approx(np.round(turns), abs=1e-6)
+    rise = 2500.0
+    ray = _coordinate(then, 1, 700.0 + SUN[0] / SUN[2] * rise, -300.0 + SUN[1] / SUN[2] * rise)
+    below, above = shadow_values((high, low), "standard", 0.0, SUN, [(700.0, -300.0)])
+    assert np.array(above["coordinate"][0][:2]) * cloudnoise.PERIOD == pytest.approx(ray, abs=1e-6)
+    at_plane = _coordinate(then, 0, 700.0, -300.0)  # the lowest layer is the plane
+    assert np.array(below["coordinate"][0][:2]) * cloudnoise.PERIOD == pytest.approx(at_plane, abs=1e-6)
+    assert below["base"] == then["cloud0_base"] and below["opacity"] == then["cloud0_sheet"][1]
 
 
 def test_layer_slots_are_lowest_first_and_the_rest_are_empty():
     low, high = _layer("cumulus", altitude=1500.0, coverage=0.3), _layer("altocumulus", altitude=4000.0, coverage=0.6)
-    values = layers_runtime((high, low))
+    cirrus = _layer("cirrus", altitude=9000.0)
+    values = layers_runtime((high, low), "standard", 0.0, SUN)
     assert set(values) == {f"cloud{i}_{f}" for i in range(MAX_LAYERS) for f in LAYER_FIELDS}
     assert set(values) <= set(FIELDS)
-    assert [values[f"cloud{i}_sheet"][:2] for i in range(2)] == [(1500.0, 0.3), (4000.0, 0.6)]
-    assert values["cloud1_offset"][2] == 2500.0  # how far the upper layer is above the shadow plane
-    assert values["cloud2_sheet"][1] == 0.0 and values["cloud2_light"] == (0.0, 0.0, 0.0)
+    assert [values[f"cloud{i}_sheet"][0] for i in range(MAX_LAYERS)] == [1500.0, 4000.0, 0.0]
+    assert values["cloud2_sheet"] == (0.0, 0.0, 0.0)
+    assert [shadow_layers(ls) for ls in ((), (cirrus,), (cirrus, low), (cirrus, high, low))] == [[], [], [low], [low, high]]
     with pytest.raises(ValueError):
-        layers_runtime((low,) * (MAX_LAYERS + 1))
+        layers_runtime((low,) * (MAX_LAYERS + 1), "standard", 0.0, SUN)
 
 
 def test_every_cloud_node_is_tagged_and_rebuilding_does_not_duplicate(world):
@@ -206,15 +235,16 @@ def test_overcast_is_much_darker_than_clear_and_clouds_are_visible(world):
     assert abs(deck.mean() - clear.mean()) > 0.05 * clear.mean()
 
 
-def test_the_shadow_plane_and_the_sky_share_a_density_group(ui_scene):
+def test_the_shadow_material_reads_one_texture_per_layer(ui_scene):
+    """The shadow pass shades millions of texels: each read there costs as much as a sky full of them."""
     from skyscape.sky.scene_setup import find_owned
 
     bpy.ops.skyscape.create_sky()
-    handle = find_owned(bpy.context)
-    shadow = {n.node_tree for n in handle.shadow_plane.data.materials[0].node_tree.nodes if n.bl_idname == "ShaderNodeGroup"}
-    layer = sky_tree(handle.world).nodes[owned_name("Cloud Layer 0")].node_tree
-    assert len(shadow) == 1
-    assert shadow <= {n.node_tree for n in layer.nodes if n.bl_idname == "ShaderNodeGroup"}
+    tree = find_owned(bpy.context).shadow_plane.data.materials[0].node_tree
+    groups = {n.node_tree for n in tree.nodes if n.bl_idname == "ShaderNodeGroup"}
+    assert {g.name for g in groups} == {owned_name("Cloud Shadow Density")}
+    reads = [n for g in groups for n in g.nodes if n.bl_idname == "ShaderNodeTexImage"]
+    assert len(reads) == 1 and reads[0].image.name == owned_name("Cloud Shadow Noise")
 
 
 def test_evolution_alone_changes_the_pattern_without_wind(world):
@@ -251,7 +281,7 @@ def _feeder(socket):
 
 
 def test_layers_read_everything_from_the_scene(world):
-    """Each slot's inputs come straight from its own runtime values; clock and sun are shared."""
+    """Each slot's inputs come straight from its own runtime values; the sun is shared."""
     build_clouds(sky_tree(world), "draft")
     nodes = sky_tree(world).nodes
     for idx in range(MAX_LAYERS):
@@ -259,7 +289,6 @@ def test_layers_read_everything_from_the_scene(world):
         for field in LAYER_FIELDS:
             feed = _feeder(layer.inputs[field.capitalize()])
             assert feed.attribute_type == "VIEW_LAYER" and feed.attribute_name == f"skyscape_rt_cloud{idx}_{field}"
-        assert _feeder(layer.inputs["Clock"]).attribute_name == "skyscape_rt_cloud_clock_s"
         assert _feeder(layer.inputs["Sun Direction"]).attribute_name == "skyscape_rt_sun_direction"
         assert _feeder(layer.inputs["Sun Colour"]).attribute_name == "skyscape_rt_cloud_sun_rgb"
     attrs = [n.attribute_name for n in nodes if n.bl_idname == "ShaderNodeAttribute"]
@@ -323,9 +352,10 @@ def test_cloud_time_edits_no_node_through_runtime_values(world):
     scene = bpy.data.scenes.new("no node edits")
     try:
         scene.world = world
-        write_runtime(scene, WORLD_VALUES | clouds_runtime(0.0, SUN))
+        layers = _shown[world.name]
+        write_runtime(scene, WORLD_VALUES | layers_runtime(*layers, 0.0, SUN) | clouds_runtime(0.0, SUN))
         before = _tree_snapshot(world.node_tree)
-        write_runtime(scene, WORLD_VALUES | clouds_runtime(7200.0, (0.6, 0.0, 0.8)))
+        write_runtime(scene, WORLD_VALUES | layers_runtime(*layers, 7200.0, (0.6, 0.0, 0.8)) | clouds_runtime(7200.0, (0.6, 0.0, 0.8)))
         assert scene["skyscape_rt_cloud_clock_s"] == 7200.0
         assert _tree_snapshot(world.node_tree) == before
     finally:
@@ -369,8 +399,8 @@ def test_weather_edits_no_node(ui_scene):
 
     def state():
         handle = find_owned(bpy.context)
-        trees = (handle.world.node_tree, handle.shadow_plane.data.materials[0].node_tree)
-        return re.sub(r"(Sky Table (?:Lookup )?)[0-9a-f]+", r"\1KEY", repr([_tree_snapshot(t) for t in trees]))
+        trees = {"world": handle.world.node_tree} | {m.name: m.node_tree for m in bpy.data.materials if m.get(OWNED_PROP)}
+        return {k: re.sub(r"(Sky Table (?:Lookup )?)[0-9a-f]+", r"\1KEY", repr(_tree_snapshot(t))) for k, t in trees.items()}
 
     s = ui_scene.skyscape
     s.condition = 0.3
@@ -384,6 +414,7 @@ def test_weather_edits_no_node(ui_scene):
     s.elevation_m = 900.0
     now = world_table(find_owned(bpy.context).world)
     assert now.session_uid == uid and now.name != key  # the same image, refilled for the new atmosphere
-    assert state() == before
+    after = state()  # the shadow material for another number of layers may have been added
+    assert {k: after[k] for k in before} == before
     s.quality = "draft"  # negative control: a tier is a different shader
-    assert state() != before
+    assert state()["world"] != before["world"]

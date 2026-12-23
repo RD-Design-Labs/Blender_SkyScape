@@ -20,8 +20,6 @@ import math
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta, tzinfo
 
-import bpy
-
 from ..astro.coords import horizontal_to_direction
 from ..astro.events import SolarEvents, solar_events
 from ..astro.milkyway import core_elevation_deg, milky_way_core_window
@@ -32,10 +30,9 @@ from ..astro.solartime import solar_to_utc
 from ..astro.stars import sky_rotation_matrix
 from ..astro.sun import sun_position
 from ..astro.timeutil import julian_day
-from ..constants import OWNED_PROP
 from ..geo.tz import get_tz, local_to_utc, offset_label
 from ..timeline import TimelapseSpec
-from .cloud_nodes import NOISE_IMAGE, build_clouds, clouds_runtime, layers_runtime, noise_image, noise_is_filled
+from .cloud_nodes import build_clouds, clouds_runtime, layers_runtime, refill_noise
 from .cloudmodel import VISIBILITY_RANGE_KM, CloudLayer, Locks, SkyState, build_sky_state, effective_cloud_cover
 from .lighting import SunLight, kelvin_to_rgb, sun_light
 from .probe_refresh import note_change, note_sun
@@ -295,7 +292,8 @@ def update_sky_time(
     image = world_table(handle.world)
     if image is not None:
         ensure_tiles(image, _elevation_rad(frame.sun_direction))  # nothing to do on a full table
-    clouds = layers_runtime(state.layers) | clouds_runtime(frame.simulated_seconds, frame.sun_direction)
+    clouds = layers_runtime(state.layers, settings.quality, frame.simulated_seconds, frame.sun_direction)
+    clouds |= clouds_runtime(frame.simulated_seconds, frame.sun_direction)
     write_runtime(handle.user_scene, world_values | clouds)
     if handle.sun is not None:  # the lamp and compass first: a broken shadow plane must never stop the light following the sun
         apply_sun_light(handle.sun, frame.light, frame.sun_direction, sun_overrides(settings))
@@ -305,7 +303,7 @@ def update_sky_time(
     if refresh_probe:
         note_sun(handle.world, frame.sun_direction)  # re-bakes the world light probe, throttled; before the plane, which can fail
     if handle.shadow_plane is not None:
-        update_shadow_plane(handle, frame.simulated_seconds, frame.sun_direction)
+        update_shadow_plane(handle, state.layers, settings.quality, frame.simulated_seconds, frame.sun_direction)
     return frame
 
 
@@ -337,7 +335,7 @@ def refresh_sky(handle: SkyHandle, settings) -> bool:
         return build_sky(handle, settings)
     params = atmosphere_params(state, quality, float(settings.elevation_m))
     set_atmosphere(handle.world, params, _elevation_rad(compute_frame(settings, moment_utc(settings)).sun_direction))
-    set_shadow_layers(handle, state.layers)
+    set_shadow_layers(handle, state.layers, quality)
     update_sky_time(handle, settings)
     note_change(handle.world)  # the clouds and haze light the scene too
     return True
@@ -350,11 +348,7 @@ def refill_blank_table(handle: SkyHandle, settings) -> bool:
     tree = sky_tree(handle.world)
     if tree is None:
         return False
-    did = False
-    noise = bpy.data.images.get(NOISE_IMAGE)
-    if noise is not None and noise.get(OWNED_PROP) and not noise_is_filled(noise):
-        noise_image()
-        did = True
+    did = refill_noise()
     image = world_table(handle.world)
     if image is None or table_is_filled(image):
         return did

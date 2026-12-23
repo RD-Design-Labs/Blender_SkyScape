@@ -11,10 +11,12 @@ Units per field: directions are unit vectors in world space (dimensionless); ``c
 ``planet_<name>_strength`` is a dimensionless brightness multiplier; ``table_fade_per_rad`` is log radiance per radian of
 sun elevation below the sky table; ``earth_limb_rad`` is the (negative) elevation of the Earth's limb.
 
-The clouds' shape is here too, not in node sockets, so the weather sliders edit no shader. Per layer slot ``i``:
-``cloud<i>_pattern`` (feature size m, streak stretch, warp), ``cloud<i>_sheet`` (altitude m, coverage 0..1, edge softness),
-``cloud<i>_light`` (reach toward the sun m, opacity, opacity of its shadow), ``cloud<i>_wind`` (x and y m/s, angle rad),
-``cloud<i>_offset`` (pattern offset x and y in noise units, height above the shadow plane m).
+The sky's clouds are here too, not in node sockets, so the weather sliders edit no shader, and whatever is the same for
+every pixel (wind drift, rotation, evolution, threshold) is already worked out. Per layer slot ``i``, for ``cloud_nodes``:
+``cloud<i>_u``, ``cloud<i>_v`` (x, y, constant: the noise image coordinate, in repeats, is their dot product with
+(east m, north m, 1)); ``cloud<i>_base``, ``cloud<i>_fine`` (weights of the noise's R and G, and a constant; coarse and
+fine); ``cloud<i>_sheet`` (altitude m, opacity, warp in repeats); ``cloud<i>_step`` (step toward the sun in repeats, for
+self-shadow). Keep the fields few: EEVEE searches a table for each attribute at each pixel.
 """
 
 from collections.abc import Mapping
@@ -42,7 +44,7 @@ FIELDS: dict[str, int] = {
     "table_fade_per_rad": 1,
     "earth_limb_rad": 1,
 }
-LAYER_FIELDS = ("pattern", "sheet", "light", "wind", "offset")
+LAYER_FIELDS = ("u", "v", "base", "fine", "sheet", "step")
 for _slot in range(MAX_LAYERS):
     for _field in LAYER_FIELDS:
         FIELDS[f"cloud{_slot}_{_field}"] = 3
