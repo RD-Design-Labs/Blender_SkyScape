@@ -29,6 +29,7 @@ Units: angles in radians at the interface (degrees only in names that say so), r
 import hashlib
 import math
 import os
+from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
@@ -82,24 +83,44 @@ def _workers() -> int:
     return max(1, min(8, os.cpu_count() or 1))
 
 
-def build_table(params: AtmosphereParams) -> np.ndarray:
-    """The sky table for one atmosphere: float32 (TILES_Y * TILE_H, TILES_X * TILE_W, 4), RGB = ln(max(L, LOG_FLOOR)).
+def tiles_for(sun_elevation_rad: float) -> tuple[int, int]:
+    """The two tiles the lookup blends for a sun elevation (radians)."""
+    i0 = math.floor(tile_position(sun_elevation_rad))
+    return i0, min(i0 + 1, _K - 1)
 
-    Tiles are evaluated in a thread pool (numpy releases the GIL in its loops); the model caches its sun-independent
-    per-elevation work, so all tiles share it."""
+
+def blank_table() -> np.ndarray:
+    """An empty table (all zero, so alpha 0: it reads black until its tiles are filled)."""
+    return np.zeros((TILES_Y * TILE_H, TILES_X * TILE_W, 4), dtype=np.float32)
+
+
+def fill_tile(params: AtmosphereParams, table: np.ndarray, i: int) -> None:
+    """Compute tile ``i`` of ``table`` in place. Safe to call from a worker thread (numpy only)."""
     elev, az = _tile_directions()
-    table = np.ones((TILES_Y * TILE_H, TILES_X * TILE_W, 4), dtype=np.float32)
+    rgb = sky_radiance(params, math.radians(tile_elevation_deg(i)), elev, az)
+    tx, ty = i % TILES_X, i // TILES_X
+    tile = table[ty * TILE_H : (ty + 1) * TILE_H, tx * TILE_W : (tx + 1) * TILE_W]
+    tile[..., :3] = np.log(np.maximum(rgb, LOG_FLOOR))
+    tile[..., 3] = 1.0
 
-    def fill(i: int) -> None:
-        rgb = sky_radiance(params, math.radians(tile_elevation_deg(i)), elev, az)
-        tx, ty = i % TILES_X, i // TILES_X
-        table[ty * TILE_H : (ty + 1) * TILE_H, tx * TILE_W : (tx + 1) * TILE_W, :3] = np.log(
-            np.maximum(rgb, LOG_FLOOR)
-        )
 
-    fill(0)  # fills the model's per-atmosphere caches once, before the threads would all compute them at once
-    with ThreadPoolExecutor(_workers()) as pool:
-        list(pool.map(fill, range(1, _K)))
+def fill_tiles(params: AtmosphereParams, table: np.ndarray, tiles: Iterable[int]) -> None:
+    """Compute the given tiles of ``table`` in place, in a thread pool (numpy releases the GIL in its loops)."""
+    todo = list(tiles)
+    if len(todo) > 1:
+        # one direction first: it fills the model's per-atmosphere caches, which the threads would otherwise all compute
+        sky_radiance(params, 0.5, np.array([0.5]), np.array([0.0]))
+        with ThreadPoolExecutor(min(_workers(), len(todo))) as pool:
+            list(pool.map(lambda i: fill_tile(params, table, i), todo))
+    elif todo:
+        fill_tile(params, table, todo[0])
+
+
+def build_table(params: AtmosphereParams) -> np.ndarray:
+    """The whole sky table for one atmosphere: float32 (TILES_Y * TILE_H, TILES_X * TILE_W, 4), RGB =
+    ln(max(L, LOG_FLOOR)), A = 1. A tile's values do not depend on which other tiles were built with it."""
+    table = blank_table()
+    fill_tiles(params, table, range(_K))
     return table
 
 

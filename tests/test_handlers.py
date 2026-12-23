@@ -20,7 +20,7 @@ from skyscape.astro.timeutil import julian_day  # isort: skip
 from skyscape.constants import OWNED_PROP  # isort: skip
 from skyscape.sky import driver  # isort: skip
 from skyscape.sky.night_nodes import forget_star_image  # isort: skip
-from skyscape.sky import world_nodes  # isort: skip
+from skyscape.sky import cloud_nodes, table_image, world_nodes  # isort: skip
 from skyscape.sky.runtime import FIELDS, PREFIX, write_runtime  # isort: skip
 from skyscape.sky.scene_setup import find_owned, remove_sky  # isort: skip
 
@@ -152,8 +152,9 @@ def test_save_and_reload_round_trip(addon):
     stars.pixels.foreach_get(pixels)
     assert pixels.max() > 0.5  # re-baked on load: a generated image would otherwise come back blank
     table = next(i for i in bpy.data.images if i.name.startswith("SkyScape Sky Table "))
-    probe = table.pixels[world_nodes._PROBE_INDEX]  # refilled on load, not the blank reloaded buffer
+    probe = table.pixels[table["skyscape_table_probe_index"]]  # refilled on load, not the blank reloaded buffer
     assert probe != 0.0 and probe == pytest.approx(table["skyscape_table_probe"])
+    assert _noise() > 0.0
     scene.frame_set(3)
     scene.skyscape.hour12 = 9
     assert not np.allclose(_sun_direction(scene), before, atol=1e-3)  # property updates still reach the sky
@@ -161,27 +162,29 @@ def test_save_and_reload_round_trip(addon):
     bpy.ops.wm.read_factory_settings(use_empty=True)
 
 
-def test_load_handler_forgets_filled_tables(addon):
-    """Review finding: a stale fill record could let a reloaded (blank) table image at a reused address pass as filled."""
-    world_nodes._filled["SkyScape Sky Table stale"] = 12345
+def test_load_handler_forgets_filled_images(addon):
+    """Review finding: a stale fill record could let a reloaded (blank) image pass as filled."""
+    table_image._fills[-1] = table_image._Fill(None, "stale", None, set())
+    cloud_nodes._noise_filled[-1] = 12345
     handlers.load_post_handler()
-    assert "SkyScape Sky Table stale" not in world_nodes._filled
+    assert -1 not in table_image._fills and -1 not in cloud_nodes._noise_filled
 
 
 def test_playback_of_100_frames_stays_inside_the_realtime_budget_in_python(ui_scene):
-    """The plan asked for 5 ms; measured cost is about 15 ms (each socket write in the 118-node world tree costs 0.27 ms, about 40 writes
-    a frame), so the gate is 25 ms: playback at 30 fps still has 8 ms to spare. Cutting writes is Task 20."""
+    """Measured 1.6 ms an update on a filled sky table (the background fill completes it within seconds of a change), 5.5 ms
+    with four more test processes running. The gate, 10 ms, is under the 15 ms the old path of node writes cost."""
     bpy.ops.skyscape.create_sky()
     s = ui_scene.skyscape
     s.tl_frame_start, s.tl_frame_end = 1, 100
     bpy.ops.skyscape.bake_timelapse()
     handlers.frame_change_handler(ui_scene)  # warm the caches
+    table_image.complete_tables()
     start = time.perf_counter()
     for frame in range(1, 101):
         ui_scene.frame_current = frame  # no depsgraph evaluation: this times only our update
         handlers.frame_change_handler(ui_scene)
     per_update_ms = (time.perf_counter() - start) * 1000.0 / 100.0
-    assert per_update_ms < 25.0, f"{per_update_ms:.2f} ms per update"
+    assert per_update_ms < 10.0, f"{per_update_ms:.2f} ms per update"
 
 
 def test_handler_survives_a_reversed_frame_range(ui_scene):
@@ -491,16 +494,17 @@ def test_sky_survives_save_and_reload(addon):
 
 def _in_use_tables():
     """The owned table images the worlds' lookup groups read."""
-    used = {n.node_tree.name for w in bpy.data.worlds if w.node_tree for n in w.node_tree.nodes if n.bl_idname == "ShaderNodeGroup" and n.node_tree}
-    return [
-        n.image for g in bpy.data.node_groups if g.name in used and g.get(OWNED_PROP)
-        for n in g.nodes if n.bl_idname == "ShaderNodeTexImage" and n.image is not None and n.image.name.startswith(world_nodes.TABLE_PREFIX)
-    ]
+    return [image for image in map(world_nodes.world_table, bpy.data.worlds) if image is not None]
+
+
+def _noise():
+    image = bpy.data.images[cloud_nodes.NOISE_IMAGE]
+    return float(image.pixels[4 * 1000])
 
 
 def test_undo_and_redo_of_an_atmosphere_change_keep_the_table_filled(addon):
-    """Final review I1: an Elevation change builds a new table and deletes the old one; Ctrl+Z brings the old image back from
-    the undo step without its pixels (a generated image regenerates blank), which drew a flat sky. The undo/redo handlers
+    """Final review I1: an Elevation change refills the table for a new atmosphere; Ctrl+Z brings the image's old key back from
+    the undo step without its old pixels (a generated image regenerates blank), which drew a flat sky. The undo/redo handlers
     refill it. Undo runs in background Blender 5.x (``bpy.ops.ed.undo`` returns FINISHED and restores the data)."""
     try:
         scene = bpy.context.scene
@@ -508,7 +512,7 @@ def test_undo_and_redo_of_an_atmosphere_change_keep_the_table_filled(addon):
         bpy.ops.skyscape.create_sky()
         bpy.ops.ed.undo_push(message="create sky")
         first = {i.name for i in _in_use_tables()}
-        bpy.context.scene.skyscape.elevation_m = 2000.0  # a new atmosphere: a new table, the old one deleted
+        bpy.context.scene.skyscape.elevation_m = 2000.0  # a new atmosphere: another table
         bpy.ops.ed.undo_push(message="elevation")
         assert {i.name for i in _in_use_tables()}.isdisjoint(first)
         assert bpy.ops.ed.undo() == {"FINISHED"}
@@ -516,11 +520,13 @@ def test_undo_and_redo_of_an_atmosphere_change_keep_the_table_filled(addon):
         assert scene.skyscape.elevation_m != 2000.0
         tables = _in_use_tables()
         assert {i.name for i in tables} == first
-        assert all(world_nodes._table_pixels_present(i) for i in tables), "undo brought back a blank sky table"
+        assert all(table_image.table_pixels_present(i) for i in tables), "undo brought back a blank sky table"
+        assert _noise() > 0.0, "undo brought back a blank cloud noise"
         assert bpy.ops.ed.redo() == {"FINISHED"}
         tables = _in_use_tables()
         assert tables and {i.name for i in tables}.isdisjoint(first)
-        assert all(world_nodes._table_pixels_present(i) for i in tables), "redo brought back a blank sky table"
+        assert all(table_image.table_pixels_present(i) for i in tables), "redo brought back a blank sky table"
+        assert _noise() > 0.0, "redo brought back a blank cloud noise"
     finally:
         bpy.ops.wm.read_factory_settings(use_empty=True)
 
@@ -574,7 +580,7 @@ def test_file_opened_without_skyscape_renders_a_black_sky_not_a_white_one():
         bpy.ops.wm.open_mainfile(filepath=path)
         scene = bpy.context.scene
         table = next(i for i in bpy.data.images if i.name.startswith("SkyScape Sky Table "))
-        assert table.pixels[world_nodes._PROBE_INDEX] == 0.0  # really blank: nothing refilled it
+        assert table.pixels[table["skyscape_table_probe_index"]] == 0.0  # really blank: nothing refilled it
         after = _zenith_luminance(scene)
         print(f"noon zenith with SkyScape {before:.4f}, reopened without it {after:.6f}")
         assert before > 0.05, (before, after)

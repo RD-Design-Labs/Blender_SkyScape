@@ -73,6 +73,24 @@ def note_sun(world, sun_direction: Vec3) -> None:
     bpy.app.timers.register(callback, first_interval=MIN_INTERVAL_S)
 
 
+def note_change(world) -> None:
+    """The sky's light changed without the sun moving (weather, haze): refresh the probe, at most every
+    ``MIN_INTERVAL_S``, with one deferred refresh when it comes sooner. Call it after ``note_sun`` has seen the sun."""
+    import bpy
+
+    name = world.name
+    last = _last.get(name)
+    now = time.monotonic()
+    if last is None or now - last[1] >= MIN_INTERVAL_S:
+        _refresh(world, _latest.get(name, (0.0, 0.0, 1.0)), now)
+        return
+    _last[name] = ((0.0, 0.0, 0.0), last[1])  # a zero direction counts as 180 degrees away: the deferred refresh will fire
+    if name not in _pending:
+        callback = _deferred_for(name)
+        _pending[name] = callback
+        bpy.app.timers.register(callback, first_interval=MIN_INTERVAL_S)
+
+
 def _deferred_for(name: str) -> Callable[[], None]:
     def deferred() -> None:
         """Timer: refresh the world called ``name`` if it still exists and the sun moved since its last refresh."""

@@ -1,7 +1,7 @@
 """``SkyScapeSettings``: everything the user sets, stored on ``Scene.skyscape``. Units are in each property's name or subtype.
 
-Property update callbacks keep the sky in step with the settings. Cheap ones (time, place, north) only move the sky;
-costly ones (condition, seed, overrides, quality, elevation) rebuild its nodes. Operators that set several properties
+Property update callbacks keep the sky in step with the settings. Time, place and north only move the sky; condition,
+seed, overrides and elevation also rewrite part of the sky table; only a new quality tier rebuilds nodes. Operators that set several properties
 wrap the writes in ``quiet()`` and update once.
 """
 
@@ -55,12 +55,12 @@ def refresh_state(settings, _context=None) -> None:
 
 
 def refresh_structure(settings, _context=None) -> None:
-    """Update callback for anything that changes the node graph: rebuild the sky."""
+    """Update callback for weather, atmosphere, elevation and quality: show them (nodes are only rebuilt for a new tier)."""
     if _quiet_depth:
         return
     handle = _handle_for(settings)
     if handle is not None:
-        driver.build_sky(handle, settings)
+        driver.refresh_sky(handle, settings)
 
 
 def _city_enum_items(_self, _context):

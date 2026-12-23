@@ -17,7 +17,7 @@ from mathutils import Vector  # isort: skip
 from skyscape.sky.scene_setup import create_sky, remove_sky  # isort: skip
 from skyscape.sky.cloud_nodes import clouds_runtime  # isort: skip
 from skyscape.sky.runtime import write_runtime  # isort: skip
-from skyscape.sky.shadow_plane import build_shadow_plane, update_shadow_plane  # isort: skip
+from skyscape.sky.shadow_plane import build_shadow_plane, set_shadow_layers, update_shadow_plane  # isort: skip
 from skyscape.sky.sun_light import SunOverrides, apply_sun_light  # isort: skip
 
 pytestmark = pytest.mark.blender
@@ -293,15 +293,27 @@ def test_shadow_still_lines_up_with_clouds_at_low_sun(rig):
     assert diff < 0.1 * spread
 
 
-def test_shadow_layers_read_clock_and_sun_from_the_scene(rig):
-    """The material reads the runtime clock and sun: wind = (to_x, to_y, 0) x clock, the shift scales by rise_m, a build-time constant."""
-    _scene, handle, _cam = rig
+def test_shadow_layers_read_everything_from_the_scene(rig):
+    """The material reads the runtime clock, sun and layer values, so weather and time never edit it."""
+    from skyscape.sky.cloudmodel import MAX_LAYERS
+    from skyscape.sky.runtime import LAYER_FIELDS
+
+    scene, handle, _cam = rig
     build_shadow_plane(handle, (_layer(altitude=1500.0, wind=10.0, from_deg=270.0), _layer(altitude=2700.0)), "draft")
     tree = handle.shadow_plane.data.materials[0].node_tree
     attrs = sorted(n.attribute_name for n in tree.nodes if n.bl_idname == "ShaderNodeAttribute")
-    assert attrs == ["skyscape_rt_cloud_clock_s", "skyscape_rt_sun_direction"]
-    wind = tree.nodes["SkyScape Shadow Layer 0"].inputs["Wind Offset"].links[0].from_node
-    assert tuple(wind.inputs[0].default_value) == pytest.approx((10.0, 0.0, 0.0), abs=1e-5)
-    assert wind.inputs["Scale"].links[0].from_node.attribute_name == "skyscape_rt_cloud_clock_s"
-    rises = [tree.nodes[f"SkyScape Shadow Layer {i} Rise"].inputs[1].default_value for i in (0, 1)]
-    assert rises == pytest.approx([0.0, 1200.0])
+    layer_attrs = [f"skyscape_rt_cloud{i}_{f}" for i in range(MAX_LAYERS) for f in LAYER_FIELDS]
+    assert attrs == sorted(["skyscape_rt_cloud_clock_s", "skyscape_rt_sun_direction", *layer_attrs])
+    assert tuple(scene["skyscape_rt_cloud0_wind"])[:2] == pytest.approx((10.0, 0.0), abs=1e-5)
+    assert [scene[f"skyscape_rt_cloud{i}_offset"][2] for i in (0, 1)] == pytest.approx([0.0, 1200.0])
+
+
+def test_a_sky_without_shadow_layers_draws_no_shadow_plane(rig):
+    """The shadow pass shades every shadow-map texel the plane covers: nothing to cast, nothing to draw."""
+    _scene, handle, _cam = rig
+    build_shadow_plane(handle, (_layer(altitude=1500.0),), "draft")
+    assert handle.shadow_plane.visible_shadow
+    set_shadow_layers(handle, (_layer("cirrus", altitude=9000.0),))
+    assert not handle.shadow_plane.visible_shadow
+    set_shadow_layers(handle, (_layer(altitude=1500.0),))
+    assert handle.shadow_plane.visible_shadow

@@ -1,22 +1,24 @@
 """The World shader: the sky table (a precomputed Nishita sky) plus the night sky, built from a ``SkyState``. Needs bpy.
 
-Node tree (every node tagged ``skyscape_owned``, named ``SkyScape <Name>``)::
+The user sees three nodes in the World: ``SkyScape Sky`` (a group with everything in it), Background and Output. Inside
+the group (every node tagged ``skyscape_owned``, named ``SkyScape <Name>``; ``sky_tree`` returns it)::
 
-    Texture Coordinate -> Sky Colour (group Sky Table Lookup <key>: Direction, Sun Direction -> Colour, no disc)
+    Texture Coordinate -> Sky Colour (group Sky Table Lookup <key>: Direction, Sun Direction, Fade -> Colour, no disc)
         -> Sky With Disc (camera rays add the sun disc, RT sun_disc_bottom_rgb to RT sun_disc_top_rgb)
         -> Night Mix (ADD, factor RT night_factor)
-        -> Moon Add -> Background -> Output
+        -> Moon Add -> (cloud layers, cloud_nodes) -> Outputs
     Texture Coordinate -> Celestial X/Y/Z (dot with RT celestial_x/y/z) -> Stars, Milky Way, planets -> Night Colour -/
     Texture Coordinate -> Moon (disc shaded by RT sun_direction and RT moon_direction) -/
 
-``build_world`` (re)builds the owned nodes once per atmosphere; nothing is written to nodes per frame. Every per-frame
-value comes from the user's scene through ``runtime.runtime_socket`` (View Layer attributes): ``world_runtime`` turns a
-moment's sun, moon, star rotation and planets into those values, and ``runtime.write_runtime`` puts them on the scene
-that renders. All directions are unit vectors in Blender world axes.
+``build_world`` (re)builds the owned nodes for a quality tier; after that neither time nor weather edits a node.
+Everything that changes comes from the user's scene through ``runtime.runtime_socket`` (View Layer attributes):
+``world_runtime`` turns a moment's sun, moon, star rotation and planets into those values, and ``runtime.write_runtime``
+puts them on the scene that renders. A new atmosphere (``set_atmosphere``) rewrites the pixels of the sky table. All
+directions are unit vectors in Blender world axes.
 
-The sky table (``skytable``) is an owned float image per atmosphere (``SkyScape Sky Table <table_key>``), read by an
-owned node group per table (``SkyScape Sky Table Lookup <table_key>``) that reproduces ``skytable.lookup`` node for
-node: a shader node group cannot take an image as an input, so worlds with different atmospheres (two scenes at
+The sky table (``skytable``, ``table_image``) is an owned float image per atmosphere (``SkyScape Sky Table <table_key>``),
+read by an owned node group per table (``SkyScape Sky Table Lookup <table_key>``) that reproduces ``skytable.lookup`` node
+for node: a shader node group cannot take an image as an input, so worlds with different atmospheres (two scenes at
 different visibility) need a group each; worlds with the same atmosphere share one. The sun disc is seen by camera
 rays only, drawn like Cycles' Nishita node (bottom-to-top colour ramp, limb darkening, cut at the Earth's limb); the Sun
 light object lights the scene.
@@ -32,7 +34,6 @@ import math
 from collections.abc import Mapping
 
 import bpy
-import numpy as np
 
 from ..constants import OWNED_PROP, Quality, owned_name
 from .cloudmodel import SkyState
@@ -48,17 +49,8 @@ from .skymodel import (
     earth_intersection_angle,
     sun_disc_edges,
 )
-from .skytable import (
-    SUN_EL_MAX_DEG,
-    SUN_EL_MIN_DEG,
-    TILE_H,
-    TILE_W,
-    TILES_X,
-    TILES_Y,
-    below_fade_per_deg,
-    build_table,
-    table_key,
-)
+from .skytable import SUN_EL_MAX_DEG, SUN_EL_MIN_DEG, TILE_H, TILE_W, TILES_X, TILES_Y, below_fade_per_deg, table_key
+from .table_image import TABLE_KEY_PROP, TABLE_PREFIX, forget_table, table_image
 
 Vec3 = tuple[float, float, float]
 
@@ -75,51 +67,35 @@ def aerosol_density(visibility_km: float) -> float:
 PROBE_RESOLUTION: dict[str, str] = {"draft": "128", "standard": "256", "high": "512"}
 
 LIMB_DARKENING = 0.6  # Blender's Nishita disc: radiance x (1 - 0.6 (1 - sqrt(1 - r^2))), r = angle / disc radius
-TABLE_KEY_PROP = "skyscape_table_key"
-TABLE_PREFIX = owned_name("Sky Table ")
 LOOKUP_PREFIX = owned_name("Sky Table Lookup ")
 MAX_ALTITUDE_M = 60000.0  # the Nishita node's altitude range
 
-TABLE_PROBE_PROP = "skyscape_table_probe"  # the stored value of one texel, to tell a filled table from a blank one
-# index of the probe in image.pixels: red of the top-left texel of the top-right tile (sun 90 degrees, view at the zenith)
-_PROBE_INDEX = ((TILES_Y * TILE_H - 1) * TILES_X * TILE_W + (TILES_X - 1) * TILE_W) * 4
-
-_filled: dict[str, int] = {}  # table image name -> as_pointer() of the image whose pixels this session filled
-
-
-def forget_tables() -> None:
-    """Forget which table images this session filled (call after a file load: reloaded images come back blank)."""
-    _filled.clear()
+LIGHT_SAMPLE_MAP_PX = 512
+SKY_NODE = owned_name("Sky")  # the group node in the World
+SKY_TREE = owned_name("Sky Nodes")  # the group it holds, one per world
+BUILD_PROP = "skyscape_build"  # on the sky tree: what it was built as (layout version and tier)
+_LAYOUT = 1  # bump when the nodes change, so a sky from an older version is rebuilt
 
 
-def _table_pixels_present(image: "bpy.types.Image") -> bool:
-    """True when the image holds the pixels it was filled with: its probe texel equals the stored probe value. A
-    generated image reloaded from a file is blank (or the generated colour) there. Reads the pixel buffer once, so it
-    is for builds only, never the per-frame path."""
-    stored = image.get(TABLE_PROBE_PROP)
-    if stored is None:
-        return False
-    return abs(float(image.pixels[_PROBE_INDEX]) - float(stored)) <= 1e-6 * max(1.0, abs(float(stored)))
+def sky_tree(world: "bpy.types.World | None") -> "bpy.types.ShaderNodeTree | None":
+    """The owned group holding the sky's nodes in ``world``, or ``None``."""
+    node = world.node_tree.nodes.get(SKY_NODE) if world is not None and world.node_tree is not None else None
+    tree = getattr(node, "node_tree", None)
+    return tree if tree is not None and tree.get(OWNED_PROP) else None
 
 
-def table_is_filled(image: "bpy.types.Image") -> bool:
-    """True when a table image still holds its pixels. Cheap first: a filled generated image is dirty, and one that
-    came back blank (from an undo step or a file) is not; only a clean image (a packed one, say) pays the probe read."""
-    return bool(image.is_dirty) or _table_pixels_present(image)
+def _lookup_node(world: "bpy.types.World | None") -> "bpy.types.ShaderNodeGroup | None":
+    tree = sky_tree(world)
+    node = tree.nodes.get(owned_name("Sky Colour")) if tree is not None else None
+    return node if node is not None and node.node_tree is not None and node.node_tree.get(OWNED_PROP) else None
 
 
-def world_table(world: "bpy.types.World") -> "bpy.types.Image | None":
+def world_table(world: "bpy.types.World | None") -> "bpy.types.Image | None":
     """The owned sky table image the owned lookup group of ``world`` reads, or ``None``."""
-    if world.node_tree is None:
-        return None
-    for node in world.node_tree.nodes:
-        group = node.node_tree if node.bl_idname == "ShaderNodeGroup" and node.get(OWNED_PROP) else None
-        if group is None or not group.get(OWNED_PROP) or not group.name.startswith(LOOKUP_PREFIX):
-            continue
-        for inner in group.nodes:
-            if inner.bl_idname == "ShaderNodeTexImage" and inner.image is not None and inner.image.get(OWNED_PROP):
-                return inner.image
-    return None
+    node = _lookup_node(world)
+    tap = node.node_tree.nodes.get(owned_name("Tile A Texture")) if node is not None else None
+    image = tap.image if tap is not None else None
+    return image if image is not None and image.get(OWNED_PROP) else None
 
 
 # D65 XYZ to each working space Blender 5.1 offers (rows), read from its config.ocio: the fallback when OpenColorIO cannot
@@ -186,58 +162,53 @@ def atmosphere_params(state: SkyState, quality: Quality, altitude_m: float) -> A
     )
 
 
-def table_image(params: AtmosphereParams) -> "bpy.types.Image":
-    """The sky table image of an atmosphere (float, Non-Color, owned, ``["skyscape_table_key"]``), filled from
-    ``skytable.build_table`` once per session (a generated image loses its pixels on save; the load handler rebuilds)."""
-    key = table_key(params)
-    name = TABLE_PREFIX + key
-    width, height = TILES_X * TILE_W, TILES_Y * TILE_H
-    image = bpy.data.images.get(name)
-    if image is not None and image.get(OWNED_PROP) and tuple(image.size) == (width, height):
-        # the pointer alone is not proof: a reloaded image can land at the freed address of the one we filled
-        if _filled.get(name) == image.as_pointer() and _table_pixels_present(image):
-            return image
-    else:
-        if image is not None and image.get(OWNED_PROP):
-            bpy.data.images.remove(image)
-        image = bpy.data.images.new(name, width, height, alpha=True, float_buffer=True, is_data=True)
-        image[OWNED_PROP] = True
-    image[TABLE_KEY_PROP] = key
-    # Before the pixels (changing these afterwards regenerates the image). A blank table (reopened without SkyScape,
-    # or back from an undo step) regenerates in the generated colour, alpha 0, and the lookup multiplies by alpha:
-    # it draws black, not the radiance exp(0) = 1 of a zero log. Filled texels have alpha 1. Channel packed: the colour
-    # is never premultiplied or divided by the alpha.
-    image.colorspace_settings.name = "Non-Color"
-    image.alpha_mode = "CHANNEL_PACKED"
-    image.generated_color = (0.0, 0.0, 0.0, 0.0)
-    table = build_table(params)
-    flat = np.ascontiguousarray(table, dtype=np.float32).ravel()
-    image.pixels.foreach_set(flat)
-    image.update()
-    image[TABLE_PROBE_PROP] = float(flat[_PROBE_INDEX])
-    _filled[name] = image.as_pointer()
-    return image
-
-
-def _lookup_group(image: "bpy.types.Image", key: str, fade_per_deg: float) -> "bpy.types.ShaderNodeTree":
+def _lookup_group(image: "bpy.types.Image", key: str) -> "bpy.types.ShaderNodeTree":
     """The node group reproducing ``skytable.lookup`` on ``image``: inputs ``Direction`` and ``Sun Direction`` (unit,
-    world axes), output ``Colour`` (linear radiance, no disc). ``fade_per_deg`` is the table's fade below its lowest
-    tile (``skytable.below_fade_per_deg``). Rebuilt on every call so an older layout never survives."""
+    world axes) and ``Fade`` (log radiance per radian below the lowest tile), output ``Colour`` (linear radiance, no disc)."""
     name = LOOKUP_PREFIX + key
     group = bpy.data.node_groups.get(name)
+    if group is not None and group.get(OWNED_PROP):
+        tap = group.nodes.get(owned_name("Tile A Texture"))
+        if tap is not None and tap.image == image and "Fade" in group.interface.items_tree:
+            return group
     if group is None or not group.get(OWNED_PROP):
         group = bpy.data.node_groups.new(name, "ShaderNodeTree")
         group[OWNED_PROP] = True
-        group.interface.new_socket(name="Direction", in_out="INPUT", socket_type="NodeSocketVector")
-        group.interface.new_socket(name="Sun Direction", in_out="INPUT", socket_type="NodeSocketVector")
-        group.interface.new_socket(name="Colour", in_out="OUTPUT", socket_type="NodeSocketColor")
+    group.interface.clear()
+    group.interface.new_socket(name="Direction", in_out="INPUT", socket_type="NodeSocketVector")
+    group.interface.new_socket(name="Sun Direction", in_out="INPUT", socket_type="NodeSocketVector")
+    group.interface.new_socket(name="Fade", in_out="INPUT", socket_type="NodeSocketFloat")
+    group.interface.new_socket(name="Colour", in_out="OUTPUT", socket_type="NodeSocketColor")
     group[TABLE_KEY_PROP] = key
     group.nodes.clear()
-    _build_lookup(NodeBuilder(group), image, fade_per_deg)
+    _build_lookup(NodeBuilder(group), image)
     return group
 
 
-def _build_lookup(b: NodeBuilder, image: "bpy.types.Image", fade_per_deg: float) -> None:
+def set_atmosphere(world: "bpy.types.World", params: AtmosphereParams, sun_elevation_rad: float | None = None) -> bool:
+    """Make a built world show another atmosphere. Rewrites the pixels of its own table and renames it, which edits no
+    node; a world that shares its table, or finds the atmosphere in another world's, switches lookup group instead.
+    ``sun_elevation_rad`` (radians) limits the work to the tiles that sun needs. True when anything changed."""
+    node, image = _lookup_node(world), world_table(world)
+    if node is None or image is None:
+        raise RuntimeError("the world has no sky nodes")
+    key = table_key(params)
+    if image.get(TABLE_KEY_PROP) == key:
+        return False
+    group = node.node_tree
+    other = bpy.data.node_groups.get(LOOKUP_PREFIX + key)
+    alone = group.users == 1 and (other is None or not other.get(OWNED_PROP))
+    fresh = table_image(params, sun_elevation_rad, reuse=image if alone else None)
+    if alone and fresh == image:
+        group.name = LOOKUP_PREFIX + key
+        group[TABLE_KEY_PROP] = key
+    else:
+        node.node_tree = _lookup_group(fresh, key)
+        _drop_unused_tables()
+    return True
+
+
+def _build_lookup(b: NodeBuilder, image: "bpy.types.Image") -> None:
     """The nodes of ``skytable.lookup``: half-texel clamp in the tile, bilinear from four Closest + Extend texel reads
     per tile (no mipmaps in EEVEE), log-space blend of the two tiles around the sun elevation, the fade below the
     lowest tile, exp, times the alpha of the first tap (black for a blank table)."""
@@ -340,12 +311,12 @@ def _build_lookup(b: NodeBuilder, image: "bpy.types.Image", fade_per_deg: float)
     b.link(sample("Tile B", i1.outputs[0]), blend.inputs[5])
     logs = b.add("ShaderNodeSeparateXYZ", "Log Channels", 13)
     b.link(blend.outputs[1], logs.inputs[0])
-    # below the lowest tile: fade_per_deg * min(sun elevation - lowest tile, 0) added to every log channel
+    # below the lowest tile: fade * min(sun elevation - lowest tile, 0) added to every log channel
     sun_clamped = b.math("Sun Z Clamp", "MINIMUM", b.math("Sun Z Floor", "MAXIMUM", sz, -1.0, col=9).outputs[0], 1.0, col=9)
     sun_elev = b.math("Sun Elevation Below", "ARCSINE", sun_clamped.outputs[0], col=10)
     under = b.math("Sun Under Table", "SUBTRACT", sun_elev.outputs[0], math.radians(SUN_EL_MIN_DEG), col=10)
     under = b.math("Sun Under Table Clamp", "MINIMUM", under.outputs[0], 0.0, col=11)
-    fade = b.math("Night Fade", "MULTIPLY", under.outputs[0], fade_per_deg * 180.0 / math.pi, col=11)
+    fade = b.math("Night Fade", "MULTIPLY", under.outputs[0], gi.outputs["Fade"], col=11)
     rgb = b.add("ShaderNodeCombineColor", "Radiance", 14)
     for axis, channel in zip("XYZ", ("Red", "Green", "Blue"), strict=True):
         faded = b.math(f"Faded {channel}", "ADD", logs.outputs[axis], fade.outputs[0], col=13)
@@ -358,15 +329,8 @@ def _build_lookup(b: NodeBuilder, image: "bpy.types.Image", fade_per_deg: float)
 
 
 def _used_by_worlds() -> set[str]:
-    """Names of node groups used by a group node at the top of any world's node tree."""
-    names = set()
-    for world in bpy.data.worlds:
-        if world.node_tree is None:
-            continue
-        for node in world.node_tree.nodes:
-            if node.bl_idname == "ShaderNodeGroup" and node.node_tree is not None:
-                names.add(node.node_tree.name)
-    return names
+    """Names of the lookup groups the sky of any world reads."""
+    return {node.node_tree.name for node in map(_lookup_node, bpy.data.worlds) if node is not None}
 
 
 def _drop_unused_tables() -> None:
@@ -384,7 +348,7 @@ def _drop_unused_tables() -> None:
     }
     for image in [i for i in bpy.data.images if i.get(OWNED_PROP) and i.name.startswith(TABLE_PREFIX)]:
         if image.name not in read:
-            _filled.pop(image.name, None)
+            forget_table(image)
             bpy.data.images.remove(image)
 
 
@@ -400,25 +364,79 @@ class _Runtime:
         return self._sockets[field]
 
 
-def build_world(world: "bpy.types.World", state: SkyState, quality: Quality, altitude_m: float = 0.0) -> None:
-    """(Re)build the SkyScape nodes of ``world`` from ``state``. Nodes without the ``skyscape_owned`` tag are left alone,
-    except in a world SkyScape owns itself, where Blender's untouched default nodes are dropped too.
+def _set_light_sampling(world: "bpy.types.World") -> None:
+    """Fix the width of the map Cycles samples the sky's light from. Left automatic it takes the size of the largest image
+    in the shader (the 4096 px star map), and Cycles evaluates the whole sky at that size before every frame: 24 s a frame
+    against 1 s. The sky is smooth and its map has no sun disc (the Sun light does that), so it needs no more."""
+    settings = getattr(world, "cycles", None)  # absent when the Cycles add-on is disabled
+    if settings is not None:
+        settings.sampling_method = "MANUAL"
+        settings.sample_map_resolution = LIGHT_SAMPLE_MAP_PX
 
-    ``altitude_m`` is the observer's height above sea level (metres, 0 to 60 km).
-    """
-    tree = world.node_tree
-    if tree is None:
+
+def world_is_current(world: "bpy.types.World | None", quality: Quality) -> bool:
+    """True when ``world`` already has the sky nodes ``build_world`` would make for ``quality``."""
+    tree = sky_tree(world)
+    return tree is not None and tree.get(BUILD_PROP) == _build_signature(tree, quality) and world_table(world) is not None
+
+
+def _build_signature(tree: "bpy.types.ShaderNodeTree", quality: Quality) -> str:
+    return f"{_LAYOUT}|{quality}|{len(tree.nodes)}|{len(tree.links)}"  # the counts notice a deleted node or link
+
+
+def finish_build(world: "bpy.types.World", quality: Quality) -> None:
+    """Record that the sky of ``world`` is complete (call after the last node is in)."""
+    tree = sky_tree(world)
+    if tree is not None:
+        tree[BUILD_PROP] = _build_signature(tree, quality)
+
+
+def _shell(world: "bpy.types.World") -> "bpy.types.ShaderNodeTree":
+    """The World's own nodes (the sky group, Background, Output) made afresh; returns the sky group without SkyScape's
+    nodes. Nodes without the ``skyscape_owned`` tag stay, except the default nodes of a world SkyScape owns itself."""
+    if world.node_tree is None:
         world.use_nodes = True
-        tree = world.node_tree
+    tree = world.node_tree
+    inner = sky_tree(world)
+    if inner is not None and inner.users > 1:
+        inner = None  # a copied world shares it: leave it to the other one
+    if inner is None:
+        inner = bpy.data.node_groups.new(SKY_TREE, "ShaderNodeTree")
+        inner[OWNED_PROP] = True
+        inner.interface.new_socket(name="Colour", in_out="OUTPUT", socket_type="NodeSocketColor")
+    else:
+        for node in [n for n in inner.nodes if n.get(OWNED_PROP)]:
+            inner.nodes.remove(node)
     owned_world = bool(world.get(OWNED_PROP))
-    if owned_world:
-        world.probe_resolution = PROBE_RESOLUTION[quality]
     for node in list(tree.nodes):
         if node.get(OWNED_PROP) or (owned_world and node.bl_idname in ("ShaderNodeOutputWorld", "ShaderNodeBackground")):
             tree.nodes.remove(node)
+    b = NodeBuilder(tree)
+    sky = b.add("ShaderNodeGroup", "Sky", 0)
+    sky.node_tree = inner
+    bg = b.add("ShaderNodeBackground", "Background", 1)
+    b.link(sky.outputs["Colour"], bg.inputs["Color"])
+    out = b.add("ShaderNodeOutputWorld", "Output", 2, is_active_output=True)
+    b.link(bg.outputs[0], out.inputs["Surface"])
+    return inner
 
+
+def build_world(
+    world: "bpy.types.World", state: SkyState, quality: Quality, altitude_m: float = 0.0, sun_elevation_rad: float | None = None
+) -> None:
+    """(Re)build the SkyScape nodes of ``world`` for a tier, showing the atmosphere of ``state``. Nodes without the
+    ``skyscape_owned`` tag are left alone, except in a world SkyScape owns itself, where Blender's untouched default
+    nodes are dropped too.
+
+    ``altitude_m`` is the observer's height above sea level (metres, 0 to 60 km); ``sun_elevation_rad`` (radians) limits
+    the sky table to the tiles that sun needs (``None``: all of it).
+    """
+    if world.get(OWNED_PROP):
+        world.probe_resolution = PROBE_RESOLUTION[quality]
+        _set_light_sampling(world)
+    tree = _shell(world)
     params = atmosphere_params(state, quality, altitude_m)
-    group = _lookup_group(table_image(params), table_key(params), below_fade_per_deg(params))
+    group = _lookup_group(table_image(params, sun_elevation_rad), table_key(params))
 
     b = NodeBuilder(tree)
     rt = _Runtime(b, 0)
@@ -430,6 +448,7 @@ def build_world(world: "bpy.types.World", state: SkyState, quality: Quality, alt
     sky.node_tree = group
     b.link(direction, sky.inputs["Direction"])
     b.link(sun_dir, sky.inputs["Sun Direction"])
+    b.link(rt("table_fade_per_rad"), sky.inputs["Fade"])
     night_colour, moon_colour = build_night(b, direction, quality, rt)
 
     # The sun disc, for camera rays only (the Sun light object lights the scene), drawn like Cycles' Nishita node: inside
@@ -453,7 +472,7 @@ def build_world(world: "bpy.types.World", state: SkyState, quality: Quality, alt
     b.link(sun_dir, sz.inputs[0])
     view_el = b.math("Disc View Elevation", "ARCSINE", b.math("Disc View Z", "MINIMUM", dz.outputs["Z"], 1.0, col=2).outputs[0], col=3)
     sun_el = b.math("Disc Sun Elevation", "ARCSINE", b.math("Disc Sun Z", "MINIMUM", sz.outputs["Z"], 1.0, col=2).outputs[0], col=3)
-    above_limb = b.math("Disc Above Earth Limb", "GREATER_THAN", view_el.outputs[0], -earth_intersection_angle(params.altitude_m), col=4)
+    above_limb = b.math("Disc Above Earth Limb", "GREATER_THAN", view_el.outputs[0], rt("earth_limb_rad"), col=4)
     rise = b.math("Disc Rise", "SUBTRACT", view_el.outputs[0], sun_el.outputs[0], col=4)
     ramp = b.math("Disc Ramp", "MULTIPLY_ADD", rise.outputs[0], 1.0 / float(SUN_SIZE_RAD), col=5)
     ramp.inputs[2].default_value = 0.5
@@ -475,11 +494,10 @@ def build_world(world: "bpy.types.World", state: SkyState, quality: Quality, alt
     b.link(mix.outputs[2], moon.inputs[6])
     b.link(moon_colour, moon.inputs[7])
 
-    bg = b.add("ShaderNodeBackground", "Background", 17)
-    b.link(moon.outputs[2], bg.inputs["Color"])
-    out = b.add("ShaderNodeOutputWorld", "Output", 18, is_active_output=True)
-    b.link(bg.outputs[0], out.inputs["Surface"])
+    out = b.add("NodeGroupOutput", "Outputs", 18)
+    b.link(moon.outputs[2], out.inputs["Colour"])
     _drop_unused_tables()
+    finish_build(world, quality)
 
 
 def world_runtime(
@@ -511,6 +529,8 @@ def world_runtime(
         "night_factor": night_factor(sun_elevation_deg(z)),
         "sun_disc_bottom_rgb": disc_bottom,
         "sun_disc_top_rgb": disc_top,
+        "table_fade_per_rad": math.degrees(below_fade_per_deg(params)),  # per degree to per radian
+        "earth_limb_rad": -earth_intersection_angle(params.altitude_m),
     }
     for name in PLANET_COLORS:
         direction, magnitude = planets.get(name, ((0.0, 0.0, -1.0), None))

@@ -3,11 +3,13 @@
 ``settings`` is any object with the attributes of ``properties.SkyScapeSettings`` (the real property group, or a
 stand-in in tests). Units: degrees, metres, W/m2, kelvin, seconds; radians only inside the node and light modules.
 
-Three levels of work, from cheap to costly:
+Four levels of work, from cheap to costly:
 
 * ``update_sky_time``: moves the sun, moon, stars, clouds, shadow and lamp for a moment: writes runtime values on the
   user's scene, moves objects, never edits a node tree.
-* ``build_sky``: rebuilds the world nodes, clouds and shadow plane (condition, seed, overrides, quality, elevation).
+* ``refresh_sky``: shows new weather, atmosphere or elevation: rewrites sky table tiles and runtime values. Builds nodes
+  only when there is something to build (a new sky, another quality tier, a damaged tree).
+* ``build_sky``: rebuilds the world nodes, clouds and shadow plane whatever is there (Create or Update Sky, a file load).
 * ``regenerate_state``: redraws the stored cloud layers from the seed, honouring the locks.
 """
 
@@ -17,6 +19,8 @@ import json
 import math
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta, tzinfo
+
+import bpy
 
 from ..astro.coords import horizontal_to_direction
 from ..astro.events import SolarEvents, solar_events
@@ -28,23 +32,26 @@ from ..astro.solartime import solar_to_utc
 from ..astro.stars import sky_rotation_matrix
 from ..astro.sun import sun_position
 from ..astro.timeutil import julian_day
+from ..constants import OWNED_PROP
 from ..geo.tz import get_tz, local_to_utc, offset_label
 from ..timeline import TimelapseSpec
-from .cloud_nodes import build_clouds, clouds_runtime
+from .cloud_nodes import NOISE_IMAGE, build_clouds, clouds_runtime, layers_runtime, noise_image, noise_is_filled
 from .cloudmodel import VISIBILITY_RANGE_KM, CloudLayer, Locks, SkyState, build_sky_state, effective_cloud_cover
 from .lighting import SunLight, kelvin_to_rgb, sun_light
-from .probe_refresh import note_sun
+from .probe_refresh import note_change, note_sun
 from .runtime import write_runtime
 from .scene_setup import SkyHandle
-from .shadow_plane import build_shadow_plane, update_shadow_plane
+from .shadow_plane import build_shadow_plane, set_shadow_layers, shadow_plane_is_current, update_shadow_plane
 from .skytable import table_key
 from .sun_light import SunOverrides, apply_sun_light
+from .table_image import TABLE_KEY_PROP, ensure_tiles, table_image, table_is_filled
 from .world_nodes import (
-    TABLE_KEY_PROP,
     atmosphere_params,
     build_world,
-    table_image,
-    table_is_filled,
+    finish_build,
+    set_atmosphere,
+    sky_tree,
+    world_is_current,
     world_runtime,
     world_table,
 )
@@ -285,7 +292,11 @@ def update_sky_time(
     frame = compute_frame(settings, moment_utc(settings) if utc is None else utc, simulated_seconds, state)
     params = atmosphere_params(state, settings.quality, float(settings.elevation_m))
     world_values = world_runtime(frame.sun_direction, frame.moon_direction, frame.sky_rotation, frame.planets, params)
-    write_runtime(handle.user_scene, world_values | clouds_runtime(frame.simulated_seconds, frame.sun_direction))
+    image = world_table(handle.world)
+    if image is not None:
+        ensure_tiles(image, _elevation_rad(frame.sun_direction))  # nothing to do on a full table
+    clouds = layers_runtime(state.layers) | clouds_runtime(frame.simulated_seconds, frame.sun_direction)
+    write_runtime(handle.user_scene, world_values | clouds)
     if handle.sun is not None:  # the lamp and compass first: a broken shadow plane must never stop the light following the sun
         apply_sun_light(handle.sun, frame.light, frame.sun_direction, sun_overrides(settings))
     if handle.compass is not None:
@@ -298,31 +309,60 @@ def update_sky_time(
     return frame
 
 
+def _elevation_rad(direction: tuple[float, float, float]) -> float:
+    return math.asin(min(max(direction[2], -1.0), 1.0))
+
+
 def build_sky(handle: SkyHandle, settings) -> bool:
     """(Re)build the world, clouds and shadow plane from the settings, then place everything for the chosen time."""
     if handle.world is None:
         return False
     state, quality = effective_state(settings), settings.quality
-    build_world(handle.world, state, quality, altitude_m=float(settings.elevation_m))
-    build_clouds(handle.world, state.layers, quality)
+    build_world(handle.world, state, quality, float(settings.elevation_m), _elevation_rad(compute_frame(settings, moment_utc(settings)).sun_direction))
+    build_clouds(sky_tree(handle.world), quality)
+    finish_build(handle.world, quality)
     if handle.shadow_plane is not None:
         build_shadow_plane(handle, state.layers, quality)
     update_sky_time(handle, settings)
     return True
 
 
-def refill_blank_table(handle: SkyHandle, settings) -> bool:
-    """Refill the sky table of ``handle``'s world if its pixels are gone (an undo step brings a deleted generated image
-    back blank). The table is refilled in place when it is the one the settings give, otherwise the sky is rebuilt.
-    Returns True when it did something."""
-    image = None if handle.world is None else world_table(handle.world)
-    if image is None or table_is_filled(image):
+def refresh_sky(handle: SkyHandle, settings) -> bool:
+    """Show the settings' weather, atmosphere and elevation. No node is edited unless something has to be built."""
+    if handle.world is None:
         return False
+    state, quality = effective_state(settings), settings.quality
+    plane_ok = handle.shadow_plane is None or shadow_plane_is_current(handle, quality)
+    if not plane_ok or not world_is_current(handle.world, quality):
+        return build_sky(handle, settings)
+    params = atmosphere_params(state, quality, float(settings.elevation_m))
+    set_atmosphere(handle.world, params, _elevation_rad(compute_frame(settings, moment_utc(settings)).sun_direction))
+    set_shadow_layers(handle, state.layers)
+    update_sky_time(handle, settings)
+    note_change(handle.world)  # the clouds and haze light the scene too
+    return True
+
+
+def refill_blank_table(handle: SkyHandle, settings) -> bool:
+    """Refill the generated images of ``handle``'s world whose pixels are gone or belong to another moment of the undo
+    history: the sky table and the cloud noise. The table is refilled in place when it is the one the settings give,
+    otherwise the sky is refreshed. Returns True when it did something."""
+    tree = sky_tree(handle.world)
+    if tree is None:
+        return False
+    did = False
+    noise = bpy.data.images.get(NOISE_IMAGE)
+    if noise is not None and noise.get(OWNED_PROP) and not noise_is_filled(noise):
+        noise_image()
+        did = True
+    image = world_table(handle.world)
+    if image is None or table_is_filled(image):
+        return did
     params = atmosphere_params(effective_state(settings), settings.quality, float(settings.elevation_m))
     if image.get(TABLE_KEY_PROP) == table_key(params):
-        table_image(params)
+        table_image(params, _elevation_rad(compute_frame(settings, moment_utc(settings)).sun_direction))
     else:
-        build_sky(handle, settings)
+        refresh_sky(handle, settings)
     return True
 
 

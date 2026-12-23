@@ -468,9 +468,11 @@ def _ray_sphere(pos: np.ndarray, direction: np.ndarray, radius: float) -> np.nda
     return np.where(((c > 0.0) & (b > 0.0)) | (d < 0.0), -1.0, t)
 
 
-@lru_cache(maxsize=16)
-def _ms_transmittance_lut(air: float, aerosol: float, ozone: float) -> np.ndarray:
-    """``precompute_lut``: transmittance to the sun, shape (64 altitudes, 256 sun zenith cosines, 4)."""
+@lru_cache(maxsize=1)
+def _ms_depth_luts() -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Optical depth to the sun of the air, aerosol and ozone alone at density 1, each (64 altitudes, 256 sun zenith
+    cosines, 4). Extinction is linear in the three densities, so these never change: one 0.2 s build per session serves
+    every atmosphere."""
     u = np.arange(_MS_LUT_X) / (_MS_LUT_X - 1)
     v = np.arange(_MS_LUT_Y) / (_MS_LUT_Y - 1)
     cos_theta = (u * 2.0 - 1.0)[None, :]
@@ -480,14 +482,22 @@ def _ms_transmittance_lut(air: float, aerosol: float, ozone: float) -> np.ndarra
     origin = np.stack([np.zeros_like(radius), np.zeros_like(radius), radius], axis=-1)
     sun = np.stack([-sin_theta, np.zeros_like(radius), cos_theta], axis=-1)
     t_step = _ray_sphere(origin, sun, _MS_ATMOSPHERE_RADIUS) / _MS_TRANSMITTANCE_STEPS
-    depth = np.zeros((*radius.shape, 4))
+    depths = tuple(np.zeros((*radius.shape, 4)) for _ in range(3))
     for step in range(_MS_TRANSMITTANCE_STEPS):
         t = (step + 0.5) * t_step
         # |origin + sun * t| with origin on the z axis
         dist = np.sqrt(radius * radius + 2.0 * radius * cos_theta * t + t * t)
-        _, _, ext = _ms_coefficients(np.maximum(dist - _MS_EARTH_RADIUS, 0.0), air, aerosol, ozone)
-        depth += ext * t_step[..., None]
-    return np.exp(-depth)
+        altitude = np.maximum(dist - _MS_EARTH_RADIUS, 0.0)
+        for depth, densities in zip(depths, ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)), strict=True):
+            depth += _ms_coefficients(altitude, *densities)[2] * t_step[..., None]
+    return depths
+
+
+@lru_cache(maxsize=16)
+def _ms_transmittance_lut(air: float, aerosol: float, ozone: float) -> np.ndarray:
+    """``precompute_lut``: transmittance to the sun, shape (64 altitudes, 256 sun zenith cosines, 4)."""
+    d_air, d_aerosol, d_ozone = _ms_depth_luts()
+    return np.exp(-(d_air * air + d_aerosol * aerosol + d_ozone * ozone))
 
 
 def _ms_sun_direction(elevation_rad: float) -> np.ndarray:

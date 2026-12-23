@@ -45,24 +45,30 @@ def forget_star_image() -> None:
 
 
 def _bake_star_pixels(width: int, height: int) -> np.ndarray:
+    """The star map as (height, width, 3) float32: each star a small Gaussian. Stars of the same stamp radius are drawn
+    together, so 9,096 stars take a few array operations rather than a Python loop."""
     cat = load_catalog()
-    img = np.zeros((height, width, 3), dtype=np.float32)
-    for ra, dec, mag, bv in zip(cat.ra_deg, cat.dec_deg, cat.magnitude, cat.bv, strict=True):
-        sigma = max(star_sigma_px(mag) * width / 4096.0, 0.6)  # the sigma helper is in pixels of a 4096-wide map
-        radius = math.ceil(3.0 * sigma)
-        cx = (0.5 - ra / 360.0) * width - 0.5
-        cy = (0.5 + dec / 180.0) * height - 0.5
-        x0, y0 = round(cx), round(cy)
-        ys = np.arange(y0 - radius, y0 + radius + 1)
-        keep = (ys >= 0) & (ys < height)
-        ys = ys[keep]
-        xs = np.arange(x0 - radius, x0 + radius + 1)
-        gy = np.exp(-((ys - cy) ** 2) / (2.0 * sigma**2))
-        gx = np.exp(-((xs - cx) ** 2) / (2.0 * sigma**2))
-        weight = (star_peak(mag) * gy[:, None] * gx[None, :]).astype(np.float32)
-        rgb = np.asarray(bv_to_rgb(bv), dtype=np.float32)
-        img[ys[:, None], (xs % width)[None, :]] += weight[:, :, None] * rgb[None, None, :]
-    return img
+    img = np.zeros((height * width, 3), dtype=np.float64)
+    peak = np.array([star_peak(m) for m in cat.magnitude])
+    # the sigma helper is in pixels of a 4096-wide map
+    sigma = np.maximum(np.array([star_sigma_px(m) for m in cat.magnitude]) * width / 4096.0, 0.6)
+    rgb = np.array([bv_to_rgb(bv) for bv in cat.bv])
+    cx = (0.5 - np.asarray(cat.ra_deg) / 360.0) * width - 0.5
+    cy = (0.5 + np.asarray(cat.dec_deg) / 180.0) * height - 0.5
+    radius = np.ceil(3.0 * sigma).astype(np.int64)
+    for r in np.unique(radius):
+        k = np.flatnonzero(radius == r)
+        offsets = np.arange(-r, r + 1)
+        ys = np.rint(cy[k]).astype(np.int64)[:, None] + offsets  # (stars, stamp)
+        xs = np.rint(cx[k]).astype(np.int64)[:, None] + offsets
+        two_s2 = 2.0 * sigma[k, None] ** 2
+        gy = np.exp(-((ys - cy[k, None]) ** 2) / two_s2) * ((ys >= 0) & (ys < height))
+        gx = np.exp(-((xs - cx[k, None]) ** 2) / two_s2)
+        weight = peak[k, None, None] * gy[:, :, None] * gx[:, None, :]
+        index = (np.clip(ys, 0, height - 1)[:, :, None] * width + (xs % width)[:, None, :]).ravel()
+        for c in range(3):
+            np.add.at(img[:, c], index, (weight * rgb[k, c][:, None, None]).ravel())
+    return img.reshape(height, width, 3).astype(np.float32)
 
 
 def star_image(quality: Quality) -> "bpy.types.Image":
