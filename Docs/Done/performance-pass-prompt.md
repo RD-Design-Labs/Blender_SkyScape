@@ -1,5 +1,5 @@
 ---
-status: done, owner approved the look 2026-12-23 (`Docs/renders/perf-pass/`), merged to `main`; still open: a run on the RTX desktop
+status: done, owner approved the look 2026-12-23 (`Docs/renders/perf-pass/`), merged to `main`; RTX 3080 run the same day: Standard at 60 fps (target 30)
 source: owner request after 0.1.0 (2026-12-12): the Rendered viewport is slow even on an RTX 3080 desktop
 ---
 # Prompt for a performance session
