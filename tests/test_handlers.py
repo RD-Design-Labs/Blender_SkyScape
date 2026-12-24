@@ -611,3 +611,52 @@ def test_file_opened_without_skyscape_renders_a_black_sky_not_a_white_one():
         if not hasattr(bpy.types.Scene, "skyscape"):
             skyscape.register()
         skyscape.unregister()
+
+
+def _night_timelapse(scene):
+    """A sky at frame 1 of a midnight-to-midnight timelapse, while the manual time stays at noon."""
+    bpy.ops.skyscape.create_sky()
+    s = scene.skyscape
+    s.tl_preset, s.tl_start_hour, s.tl_end_hour, s.tl_pacing = "custom", 0.0, 24.0, "linear_time"
+    s.tl_frame_start, s.tl_frame_end = 1, 101
+    bpy.ops.skyscape.bake_timelapse()
+    scene.frame_set(1)
+    assert _sun_direction(scene)[2] < -0.1
+    return s
+
+
+@pytest.mark.parametrize("change", [
+    lambda s: setattr(s, "condition", 0.8),
+    lambda s: setattr(s, "seed", 77),
+    lambda s: setattr(s, "quality", "draft"),
+    lambda s: setattr(s, "elevation_m", 900.0),
+    lambda s: setattr(s, "minute", 30),
+    lambda s: setattr(s, "use_haze_override", True),
+    lambda s: bpy.ops.skyscape.create_sky(),
+    lambda s: bpy.ops.skyscape.randomize(),
+], ids=["condition", "seed", "quality", "elevation", "minute", "haze", "update_sky", "randomize"])
+def test_a_change_during_a_timelapse_keeps_the_frames_time(ui_scene, change):
+    """Owner report: any change at a night frame showed the manual mid-day sky until the next frame change."""
+    s = _night_timelapse(ui_scene)
+    before = _sun_direction(ui_scene)
+    change(s)
+    assert np.allclose(_sun_direction(ui_scene), before, atol=1e-5)
+
+
+@pytest.mark.parametrize(("name", "value"), [("tl_start_hour", 9.0), ("tl_preset", "sunrise_to_sunset"), ("tl_frame_start", 0), ("tl_frame_end", 60), ("tl_end_hour", 12.0), ("tl_pacing", "dwell")])
+def test_timelapse_settings_show_without_a_frame_change(ui_scene, name, value):
+    s = _night_timelapse(ui_scene)
+    ui_scene.frame_set(30)
+    before = _sun_direction(ui_scene)
+    setattr(s, name, value)
+    shown = np.array(_sun_direction(ui_scene))
+    assert not np.allclose(shown, before, atol=1e-4)
+    handlers.frame_change_handler(ui_scene)
+    assert np.allclose(shown, _sun_direction(ui_scene), atol=1e-5)
+
+
+def test_reload_during_a_timelapse_keeps_the_frames_time(ui_scene):
+    _night_timelapse(ui_scene)
+    before = _sun_direction(ui_scene)
+    handlers.load_post_handler()
+    assert np.allclose(_sun_direction(ui_scene), before, atol=1e-5)

@@ -31,7 +31,7 @@ from ..astro.stars import sky_rotation_matrix
 from ..astro.sun import sun_position
 from ..astro.timeutil import julian_day
 from ..geo.tz import get_tz, local_to_utc, offset_label
-from ..timeline import TimelapseSpec
+from ..timeline import TimelapseSpec, simulated_seconds_at_frame, time_at_frame
 from .cloud_nodes import build_clouds, clouds_runtime, layers_runtime, refill_noise
 from .cloudmodel import VISIBILITY_RANGE_KM, CloudLayer, Locks, SkyState, build_sky_state, effective_cloud_cover
 from .lighting import SunLight, kelvin_to_rgb, sun_light
@@ -107,6 +107,15 @@ class SkyFrame:
     simulated_seconds: float  # the cloud wind and evolution clock
 
 
+@dataclass(frozen=True)
+class Moment:
+    """The moment the sky stands for right now."""
+
+    utc: datetime
+    simulated_seconds: float  # the cloud wind and evolution clock
+    timelapse: bool  # True when the frame range sets the time, False for the manual time
+
+
 # ---------------------------------------------------------------- place and time
 
 
@@ -156,6 +165,18 @@ def moment_utc(settings) -> datetime:
 def manual_simulated_seconds(settings) -> float:
     """Cloud clock for a manually chosen time: seconds since local midnight of the chosen date (keeps shader floats small)."""
     return clock_hours(settings) * 3600.0
+
+
+def current_moment(settings) -> Moment:
+    """The moment to show: the timelapse at the scene's current frame, or the manual time when no timelapse is active.
+
+    Everything that draws or describes the sky asks this function, so a settings change never shows another time."""
+    spec = active_timelapse(settings)
+    if spec is None:
+        return Moment(moment_utc(settings), manual_simulated_seconds(settings), False)
+    frame = settings.id_data.frame_current
+    utc = time_at_frame(spec, frame, float(settings.latitude_deg), float(settings.longitude_deg))
+    return Moment(utc, simulated_seconds_at_frame(spec, frame), True)
 
 
 def set_local_time(settings, local: datetime) -> None:
@@ -272,11 +293,9 @@ def compute_frame(settings, utc: datetime, simulated_seconds: float | None = Non
 def update_sky_time(
     handle: SkyHandle,
     settings,
-    utc: datetime | None = None,
-    simulated_seconds: float | None = None,
     refresh_probe: bool = True,
 ) -> SkyFrame | None:
-    """Move everything the sky draws to a moment (default: the chosen time). No node is added or removed.
+    """Move everything the sky draws to the current moment (``current_moment``). No node is added or removed.
 
     Writes the moment's runtime values to the user's scene once, then moves the lamp and compass, lets
     ``probe_refresh.note_sun`` decide whether the world light probe re-bakes, then moves the shadow plane.
@@ -286,7 +305,8 @@ def update_sky_time(
     if handle.world is None:
         return None
     state = effective_state(settings)
-    frame = compute_frame(settings, moment_utc(settings) if utc is None else utc, simulated_seconds, state)
+    moment = current_moment(settings)
+    frame = compute_frame(settings, moment.utc, moment.simulated_seconds, state)
     params = atmosphere_params(state, settings.quality, float(settings.elevation_m))
     world_values = world_runtime(frame.sun_direction, frame.moon_direction, frame.sky_rotation, frame.planets, params)
     image = world_table(handle.world)
@@ -311,12 +331,16 @@ def _elevation_rad(direction: tuple[float, float, float]) -> float:
     return math.asin(min(max(direction[2], -1.0), 1.0))
 
 
+def _current_sun_elevation_rad(settings) -> float:
+    return _elevation_rad(compute_frame(settings, current_moment(settings).utc).sun_direction)
+
+
 def build_sky(handle: SkyHandle, settings) -> bool:
-    """(Re)build the world, clouds and shadow plane from the settings, then place everything for the chosen time."""
+    """(Re)build the world, clouds and shadow plane from the settings, then place everything for the current moment."""
     if handle.world is None:
         return False
     state, quality = effective_state(settings), settings.quality
-    build_world(handle.world, state, quality, float(settings.elevation_m), _elevation_rad(compute_frame(settings, moment_utc(settings)).sun_direction))
+    build_world(handle.world, state, quality, float(settings.elevation_m), _current_sun_elevation_rad(settings))
     build_clouds(sky_tree(handle.world), quality)
     finish_build(handle.world, quality)
     if handle.shadow_plane is not None:
@@ -334,7 +358,7 @@ def refresh_sky(handle: SkyHandle, settings) -> bool:
     if not plane_ok or not world_is_current(handle.world, quality):
         return build_sky(handle, settings)
     params = atmosphere_params(state, quality, float(settings.elevation_m))
-    set_atmosphere(handle.world, params, _elevation_rad(compute_frame(settings, moment_utc(settings)).sun_direction))
+    set_atmosphere(handle.world, params, _current_sun_elevation_rad(settings))
     set_shadow_layers(handle, state.layers, quality)
     update_sky_time(handle, settings)
     note_change(handle.world)  # the clouds and haze light the scene too
@@ -354,7 +378,7 @@ def refill_blank_table(handle: SkyHandle, settings) -> bool:
         return did
     params = atmosphere_params(effective_state(settings), settings.quality, float(settings.elevation_m))
     if image.get(TABLE_KEY_PROP) == table_key(params):
-        table_image(params, _elevation_rad(compute_frame(settings, moment_utc(settings)).sun_direction))
+        table_image(params, _current_sun_elevation_rad(settings))
     else:
         refresh_sky(handle, settings)
     return True
@@ -450,6 +474,31 @@ def timelapse_spec(settings, frame_start: int, frame_end: int) -> TimelapseSpec 
     if start is None or end is None or end <= start:
         return None
     return TimelapseSpec(start.astimezone(UTC), end.astimezone(UTC), int(frame_start), int(frame_end), settings.tl_pacing)
+
+
+_timelapse_cache: dict[tuple, TimelapseSpec | None] = {}
+_TIMELAPSE_CACHE_LIMIT = 16
+
+
+def active_timelapse(settings) -> TimelapseSpec | None:
+    """The timelapse that sets the time now, or ``None`` when it is off or its span does not occur here (manual time).
+
+    Cached: finding sunrise and sunset costs far more than a frame update."""
+    if not settings.tl_enabled:
+        return None
+    key = (
+        settings.tl_preset, settings.tl_pacing, settings.tl_start_hour, settings.tl_end_hour, settings.tl_frame_start, settings.tl_frame_end,
+        settings.year, settings.month, settings.day, settings.latitude_deg, settings.longitude_deg, settings.timezone,
+    )
+    if key not in _timelapse_cache:
+        if len(_timelapse_cache) >= _TIMELAPSE_CACHE_LIMIT:
+            _timelapse_cache.clear()
+        _timelapse_cache[key] = timelapse_spec(settings, settings.tl_frame_start, settings.tl_frame_end)
+    return _timelapse_cache[key]
+
+
+def clear_timelapse_cache() -> None:
+    _timelapse_cache.clear()
 
 
 # ---------------------------------------------------------------- readouts for the panels

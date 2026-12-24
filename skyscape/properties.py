@@ -162,10 +162,10 @@ class SkyScapeSettings(PropertyGroup):
     tl_preset: EnumProperty(
         name="Span",
         items=[("sunrise_to_sunset", "Sunrise to sunset", ""), ("dusk_to_dawn", "Dusk to dawn", "From sunset to the next sunrise"), ("custom", "Custom hours", "Local hours of the chosen date")],
-        default="sunrise_to_sunset",
+        default="sunrise_to_sunset", update=refresh_time,
     )
-    tl_start_hour: FloatProperty(name="Start hour", description="Local hour of day", default=6.0, min=0.0, max=48.0)
-    tl_end_hour: FloatProperty(name="End hour", description="Local hour of day; past 24 runs into the next day", default=20.0, min=0.0, max=72.0)
+    tl_start_hour: FloatProperty(name="Start hour", description="Local hour of day", default=6.0, min=0.0, max=48.0, update=refresh_time)
+    tl_end_hour: FloatProperty(name="End hour", description="Local hour of day; past 24 runs into the next day", default=20.0, min=0.0, max=72.0, update=refresh_time)
     tl_pacing: EnumProperty(
         name="Pacing",
         items=[
@@ -173,10 +173,10 @@ class SkyScapeSettings(PropertyGroup):
             ("linear_time", "Linear time", "Frames evenly spaced in time"),
             ("dwell", "Dwell at highlights", "Slows near sunrise, noon and sunset"),
         ],
-        default="linear_shadow_angle",
+        default="linear_shadow_angle", update=refresh_time,
     )
-    tl_frame_start: IntProperty(name="First frame", default=1, min=0)
-    tl_frame_end: IntProperty(name="Last frame", default=250, min=1)
+    tl_frame_start: IntProperty(name="First frame", default=1, min=0, update=refresh_time)
+    tl_frame_end: IntProperty(name="Last frame", default=250, min=1, update=refresh_time)
 
 
 

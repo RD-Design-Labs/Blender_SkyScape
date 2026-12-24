@@ -365,8 +365,6 @@ def test_cloud_time_edits_no_node_through_runtime_values(world):
 def test_cloud_time_edits_no_node(ui_scene):
     """The whole per-frame path (driver.update_sky_time) at two different moments edits neither the world tree nor the
     shadow material; only the scene's runtime values, the lamp and the plane's location change."""
-    from datetime import UTC, datetime
-
     from skyscape.sky import driver
     from skyscape.sky.scene_setup import find_owned
 
@@ -378,11 +376,13 @@ def test_cloud_time_edits_no_node(ui_scene):
     shadow = handle.shadow_plane.data.materials[0].node_tree
     assert any(n.name.startswith(owned_name("Shadow Layer ")) for n in shadow.nodes), "no shadow-casting layer: the check would be empty"
 
-    driver.update_sky_time(handle, s, utc=datetime(2026, 6, 21, 8, 0, tzinfo=UTC), simulated_seconds=100.0)
+    s.hour12, s.meridiem = 1, "AM"
+    driver.update_sky_time(handle, s)
     world_before, shadow_before = _tree_snapshot(handle.world.node_tree), _tree_snapshot(shadow)
     clock_before = ui_scene["skyscape_rt_cloud_clock_s"]
     plane_before = tuple(handle.shadow_plane.location)
-    driver.update_sky_time(handle, s, utc=datetime(2026, 6, 21, 15, 30, tzinfo=UTC), simulated_seconds=9000.0)
+    s.hour12, s.minute = 8, 30
+    driver.update_sky_time(handle, s)
     assert ui_scene["skyscape_rt_cloud_clock_s"] != clock_before  # time did move
     assert tuple(handle.shadow_plane.location) != plane_before  # the plane follows the sun
     assert _tree_snapshot(handle.world.node_tree) == world_before

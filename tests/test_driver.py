@@ -26,7 +26,7 @@ def make_settings(**over):
         "use_visibility_override": False, "visibility_km": 40.0, "use_haze_override": False, "haze": 0.2,
         "use_sun_strength": False, "sun_strength_w_m2": 900.0, "use_sun_color": False, "sun_color_k": 5800.0, "use_sun_angle": False, "sun_angle_deg": 0.53,
         "north_offset_deg": 0.0, "show_compass": True, "quality": "draft",
-        "tl_preset": "sunrise_to_sunset", "tl_start_hour": 6.0, "tl_end_hour": 20.0, "tl_pacing": "linear_time",
+        "tl_enabled": False, "tl_frame_start": 1, "tl_frame_end": 101, "tl_preset": "sunrise_to_sunset", "tl_start_hour": 6.0, "tl_end_hour": 20.0, "tl_pacing": "linear_time",
     }
     values.update(over)
     return types.SimpleNamespace(**values)
@@ -159,3 +159,25 @@ def test_haze_override_changes_the_visibility_the_sky_is_built_with(ui_scene):
     assert hazy < clear
     s.use_visibility_override, s.visibility_km = True, 33.0
     assert driver.effective_state(s).visibility_km == pytest.approx(33.0)  # an explicit visibility still wins
+
+
+def _at_frame(frame, **over):
+    """Settings whose scene stands at ``frame`` with the timelapse on."""
+    return make_settings(tl_enabled=True, id_data=types.SimpleNamespace(frame_current=frame), **over)
+
+
+def test_current_moment_is_the_frames_time_while_the_timelapse_is_on():
+    s = _at_frame(1, tl_preset="custom", tl_start_hour=2.0, tl_end_hour=22.0)
+    moment = driver.current_moment(s)
+    assert moment.timelapse and moment.utc == datetime(2026, 6, 21, 9, 0, tzinfo=UTC)  # 2 AM PDT, not the manual noon
+    s.id_data.frame_current = 101
+    assert driver.current_moment(s).utc == datetime(2026, 6, 22, 5, 0, tzinfo=UTC)
+
+
+def test_current_moment_is_the_manual_time_without_a_usable_timelapse():
+    off = make_settings()
+    polar = _at_frame(1, latitude_deg=78.2232, longitude_deg=15.6267, timezone="Arctic/Longyearbyen")  # no sunrise in June
+    reversed_range = _at_frame(1, tl_frame_start=100, tl_frame_end=50)
+    for s in (off, polar, reversed_range):
+        moment = driver.current_moment(s)
+        assert (moment.timelapse, moment.utc, moment.simulated_seconds) == (False, driver.moment_utc(s), 43200.0)

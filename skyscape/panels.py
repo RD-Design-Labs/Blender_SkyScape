@@ -197,7 +197,7 @@ class SKYSCAPE_PT_sun_light(_Base, Panel):
 
     def draw(self, context):
         s, layout = _settings(context), self.layout
-        frame = driver.compute_frame(s, driver.moment_utc(s))
+        frame = driver.compute_frame(s, driver.current_moment(s).utc)
         light = frame.light
         box = layout.box()
         box.label(text=f"Sun elevation {frame.sun_elevation_deg:.1f}°")
@@ -216,7 +216,7 @@ class SKYSCAPE_PT_moon_night(_Base, Panel):
 
     def draw(self, context):
         s, layout = _settings(context), self.layout
-        jd = julian_day(driver.moment_utc(s))
+        jd = julian_day(driver.current_moment(s).utc)
         moon = moon_position(jd, float(s.latitude_deg), float(s.longitude_deg))
         box = layout.box()
         box.label(text=f"Moon {moon.illuminated_fraction:.0%} lit, age {moon.age_days:.1f} days")
