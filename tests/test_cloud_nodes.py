@@ -476,10 +476,31 @@ def test_the_shaded_colour_comes_from_the_scene_and_the_haze_turns_grey_under_an
     assert air.inputs[4].links[0].from_node.name == owned_name("Sky Colour")  # the table lookup: the sky without the disc
 
 
+def test_as_much_light_comes_through_an_overcast_as_reaches_the_ground():
+    """The base of an even overcast, taken as a white surface lit from behind, sends down the daylight ``lighting`` gives the scene."""
+    elevation = math.degrees(math.asin(SUN[2]))
+    clear, overcast = (sun_light(elevation, cover) for cover in (0.0, 1.0))
+    through = np.array(clouds_runtime(0.0, SUN, DRAFT_SKY, 1.0)["cloud_through_rgb"])
+    sky, white = np.array(sky_mean(DRAFT_SKY, math.asin(SUN[2]))), np.array(clear.rgb) * clear.irradiance_w_m2 * SUN_ENERGY_PER_W_M2 / math.pi
+    assert through == pytest.approx(0.25 * (sky + white * SUN[2]), rel=1e-9)
+    assert overcast.irradiance_w_m2 < 0.05 * clear.irradiance_w_m2  # no beam: what comes through is all there is
+    assert max(clouds_runtime(0.0, DOWN, DRAFT_SKY)["cloud_through_rgb"]) < 1e-3 * through.max()
+
+
+@pytest.mark.parametrize("kind", ["cumulus", "stratus"])
+def test_heavy_cloud_is_darker_where_it_is_thicker(world, kind):
+    """A deck that is solid everywhere still shows its pattern: brightness follows the noise under the clamped density."""
+    layer = CloudLayer(kind, 4.0 * KIND_SHAPE[kind][0], 300.0, 0.97, 0.0, 0.0, 5)  # so high that the view holds many features
+    _clouds(world, (layer,), "draft")
+    image = _render_zenith(world, size=48, fov_deg=100.0)
+    image = image.mean(axis=2) if image.ndim == 3 else image
+    assert np.percentile(image, 90) > 1.4 * np.percentile(image, 10)
+
+
 def test_sunlit_cloud_is_as_bright_as_the_sun_lamp_makes_a_white_surface():
     """The clouds and the scene under them get the same sun: a white surface facing it has the radiance E / pi."""
     values = clouds_runtime(1234.5, SUN, DRAFT_SKY)
-    assert set(values) == {"cloud_clock_s", "cloud_sun_rgb", "cloud_ambient_rgb", "cloud_overcast"}
+    assert set(values) == {"cloud_clock_s", "cloud_sun_rgb", "cloud_ambient_rgb", "cloud_through_rgb", "cloud_overcast"}
     assert values["cloud_clock_s"] == 1234.5 and values["cloud_overcast"] == 0.0
     light = sun_light(math.degrees(math.asin(SUN[2])), 0.0)
     white = light.irradiance_w_m2 * SUN_ENERGY_PER_W_M2 / math.pi

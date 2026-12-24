@@ -334,3 +334,16 @@ they say nothing about the horizon; the night ones have town glow or the moon, s
 
 Viewport cost, yesterday's commit and this one back to back, twice (integrated Radeon, 60 frames, median ms): Draft 77, 79 and 80, 81; Standard 91, 91 and 92, 92; High 105, 107
 and 105, 107. The machine was about twice as slow as for the table above: compare only runs made together.
+
+### Brighter cumulus, heavy cloud with structure (2026-12-24, same method)
+Cloud luminance over blue sky at the 10th / 50th / 90th percentile, seeds 5 and 8:
+
+| Photograph (sun, condition) | Photograph | Before | After |
+|---|---|---|---|
+| kloofendal (48 deg, 0.4) | 2.0 / 3.5 / 6.0 | 1.2 / 1.7 / 3.0, 1.5 / 2.2 / 3.7 | 1.7 / 2.9 / 5.3, 2.0 / 3.4 / 6.6 |
+| sunflowers (43 deg, 0.45) | 1.1 / 2.2 / 4.1 | 1.2 / 1.8 / 3.0, 1.5 / 2.2 / 3.7 | 1.7 / 3.0 / 5.3, 2.0 / 3.5 / 6.6 |
+| farm_field (50 deg, 0.6) | 1.1 / 1.7 / 2.8 | 0.8 / 1.0 / 1.9, 1.1 / 1.8 / 2.9 | 1.0 / 1.6 / 2.4, 2.4 / 3.8 / 6.0 |
+| citrus_orchard (7.6 deg, 0.8) | 0.8 / 1.2 / 1.9 | 0.5 / 0.6 / 0.9, 0.5 / 0.7 / 1.1 | 0.5 / 0.8 / 1.2, 0.7 / 1.0 / 1.4 |
+
+Viewport, `main` and this back to back, twice (integrated Radeon, 40 frames, median ms): Draft 79, 77 and 80, 78; Standard 86, 85 and 86, 84; High 98, 96 and 98, 98.
+Exposure: by day the clouds show their shading at about -4 stops (AgX); at -2 they are pale, at Blender's default of 0 paler still.
