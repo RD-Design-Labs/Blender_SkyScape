@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.1.3 (2026-12-24)
+Better clouds, checked against 360-degree photographs of real skies. **Skies made with an earlier version will look different:** the same Sky Condition
+and seed usually show more cloud.
+
+- Fixed: clouds stopped short of the horizon and left a bright gap, most visible at night. They now follow the curved Earth down to the
+  horizon, and are seen from the scene camera's height, up to about half way to the clouds.
+- New: clouds have height, with flat bases and rounded tops, instead of flat streaks low in the sky.
+- Fixed: cloud layers covered far less of the sky than their setting (45% gave about 16%). Few, Scattered, Broken and Overcast now
+  match the amount of cloud those names stand for.
+- Changed: shaded cloud is grey, not the blue of the sky behind it. Sunlit cloud is brighter and gets the same sun as your scene.
+- Changed: heavy cloud lets daylight through, less where it is thicker, so an overcast shows structure.
+- Changed: crisper edges on cumulus, stratocumulus, altocumulus and cirrocumulus.
+- Tip: if a daytime sky looks washed out, lower the exposure (Render > Color Management). Clouds show their shading best near -4.
+
 ## 0.1.2 (2026-12-23)
 A simpler panel and a better night sky.
 
