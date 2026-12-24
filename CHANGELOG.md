@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.1.1 (2026-12-23)
+A speed release.
+
+- Fixed: the cloud-shadow plane could hang the graphics driver ("AMD driver timeout") in the Rendered viewport.
+- Much faster viewport: clouds and their shadows read a ready-made noise texture. On an integrated AMD GPU a Standard timelapse
+  frame went from about 650 ms to about 105 ms; on an RTX 3080 Standard runs at 60 fps.
+- Sky Condition, seed and elevation changes take about 0.12 s of calculation, down from almost 2 s.
+- Faster Cycles renders with small frames: the world's light-sampling map has a fixed size.
+- The World holds 3 nodes, so the Sun Position add-on's "Sky Texture" list is short again.
+- Changed: the same seed now gives a different cloud arrangement (same coverage and character).
+
 ## 0.1.0 (2026-12-13)
 First release.
 
