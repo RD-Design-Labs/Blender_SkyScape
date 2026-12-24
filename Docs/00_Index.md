@@ -69,5 +69,6 @@ scripts/render_world_frames.py   dev-only: renders the day/golden/blue/night rev
 scripts/render_cloud_sweep.py   dev-only: renders the Sky Condition sweep
 run_tests.py              runs pytest inside Blender
 run_tests_local.ps1       Windows wrapper that supplies the mandatory Blender flags
+link_blender.ps1          junctions skyscape/ into every installed Blender 5.0+ and enables it (see 05_Testing.md)
 ```
 Planned subpackages (see the plan's file map): `astro/`, `geo/`, `sky/`, `data/`.
