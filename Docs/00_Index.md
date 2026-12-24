@@ -4,7 +4,7 @@
 | Thread | Doc | Status |
 |--------|-----|--------|
 | v1 implementation | `superpowers/plans/2026-12-11-skyscape-implementation.md` | Tasks 0-19 done (Background Set works; time/coords; sun position; solar events; time zones and DST; moon; planets; stars, sky rotation, Milky Way; offline cities; online lookup, coordinate paste; sun light model; sky condition; timeline; sky scene create/remove; world shader: Nishita atmosphere, stars, Milky Way, moon with phase, planets; cloud layers with lit form, wind and evolution; derived sun lamp and moving cloud-shadow plane; settings, operators and sidebar panels), frame handler, persistence and timelapse drive; Task 20 next |
-| Performance pass | `ToDo/performance-pass-prompt.md`, numbers in `05_Testing.md` | Built on `feature/perf-pass`; the owner approves the look before the merge, then a run on the RTX desktop |
+| Performance pass | `Done/performance-pass-prompt.md`, numbers in `05_Testing.md` | Done, owner approved the look 2026-12-23, merged to `main`; still open: a run on the RTX desktop |
 
 ## Documents
 | File | What it is |

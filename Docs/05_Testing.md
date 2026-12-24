@@ -286,5 +286,5 @@ and wide over open ground, Vulkan): about 330 ms per time step and 380 ms per co
 Not measured: the RTX desktop.
 
 Look (`renders/perf-pass/`, Cycles on the CPU, top row `main`, bottom row branch, condition 0.2 / 0.4 / 0.6 / 0.8): the clouds and
-shadows are arranged differently for the same seed; coverage, character and softness match by eye. **Looked at by Claude only;
-sign-off is the owner's.** The repo still has no reference photo to compare with.
+shadows are arranged differently for the same seed; coverage, character and softness match by eye. **Owner signed off 2026-12-23.**
+The repo still has no reference photo to compare with.
