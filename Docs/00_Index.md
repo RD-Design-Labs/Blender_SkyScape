@@ -8,6 +8,7 @@
 | UI cleanup and clock dial | `superpowers/specs/2026-12-23-ui-cleanup-design.md` | Done, owner approved 2026-12-23, merged to `main` (plan `superpowers/plans/2026-12-23-ui-cleanup.md`) |
 | Time panel and high-res Milky Way | `superpowers/specs/2026-12-23-time-panel-and-milky-way-design.md` | Done, owner approved 2026-12-23, merged to `main` (plan `superpowers/plans/2026-12-23-time-panel-and-milky-way.md`) |
 | Cloud horizon and cloud height | `04_LessonsLearned.md` `[horizon]`, numbers in `05_Testing.md` | On `bugfix/cloud-horizon-gap`, waiting for the owner's look |
+| Cloud light and cover, compared with HDRIs | `04_LessonsLearned.md` `[hdri]`, numbers in `05_Testing.md` | On `feature/cloud-lighting` (on top of the one above), waiting for the owner's look |
 
 ## Documents
 | File | What it is |
@@ -72,6 +73,7 @@ scripts/validate_light_curve.py, render_validation_matrix.py, safety_check.py  d
 scripts/smoke_installed.py  dev-only: smoke path against the installed extension zip in a clean profile
 scripts/render_world_frames.py   dev-only: renders the day/golden/blue/night review frames
 scripts/render_cloud_sweep.py   dev-only: renders the Sky Condition sweep
+scripts/compare_hdri.py         dev-only: SkyScape panoramas beside 360 sky photographs, same measurements of both (Blender 5.3+; the HDRIs are not in the repo)
 scripts/render_cloud_horizon.py   dev-only: the horizon under clouds, night (Milky Way exposure), day and golden hour, from any camera height
 run_tests.py              runs pytest inside Blender
 run_tests_local.ps1       Windows wrapper that supplies the mandatory Blender flags

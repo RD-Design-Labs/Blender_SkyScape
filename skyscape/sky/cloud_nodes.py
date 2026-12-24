@@ -33,6 +33,7 @@ Units: metres, seconds, radians at the node boundary (wind direction in the laye
 
 import math
 from collections.abc import Sequence
+from statistics import NormalDist
 
 import bpy
 import numpy as np
@@ -43,6 +44,9 @@ from .cloudmodel import MAX_LAYERS, CloudLayer
 from .lighting import sun_light
 from .nodebuilder import NodeBuilder
 from .runtime import FIELDS, LAYER_FIELDS, attribute_name, runtime_socket
+from .skymodel import AtmosphereParams
+from .skytable import sky_mean
+from .sun_light import SUN_ENERGY_PER_W_M2
 
 Vec3 = tuple[float, float, float]
 
@@ -53,10 +57,12 @@ HEIGHT_SPAN = 0.95  # a cloud stands up at most about this many times its featur
 HEIGHT_STEP = 0.3  # and between two heights a ray moves at most this many features sideways: more, and they show as plates
 NOISE_OCTAVES: dict[str, int] = {"draft": 4, "standard": 6, "high": 8}  # the octave count whose contrast each tier keeps
 FINE_DETAIL: dict[str, bool] = {"draft": False, "standard": True, "high": True}
-SUN_GAIN = 5.0  # sunlit cloud radiance added to the shaded colour, in the Nishita node's scale (zenith sky about 2 per channel)
+CLOUD_REFLECTANCE = 0.55  # radiance of the brightest sunlit cloud over that of a white surface facing the sun
 EVOLUTION_SECONDS = 5400.0  # the pattern has become an unrelated one after this much simulated time
 DRIFT_FOLD = cloudnoise.PERIOD  # noise units after which every read repeats
 THIN_DEPTH, THICK_DEPTH, THICK_POWER = 1.3, 100.0, 6.0  # see ``celestial_transmittance``
+SUN_WHITE_PER_W_M2 = SUN_ENERGY_PER_W_M2 / math.pi  # radiance, in the sky's scale, of a white surface per W/m2 of sun on it
+GROUND_ALBEDO = 0.25  # grass, soil, dry vegetation: 0.15 to 0.3
 EARTH_RADIUS_M = 6371000.0
 MIN_RISE_SHARE = 0.5  # a camera above half a layer's altitude still sees it from half way: nearer, a sheet without depth looks flat
 FAR_ANGLE_RAD = 0.0026  # a cloud feature that looks lower than this (0.15 degrees) is half way to the mean density
@@ -64,6 +70,7 @@ CLEAR_AIR_KM = 80.0  # visibility for the haze in front of far cloud; the sky co
 AIR_SCALE_HEIGHT_M = 1200.0  # the haze thins with height by this scale, as in ``lighting``
 MIN_LIFT_SINE = 0.1  # shadow geometry treats the sun as at least this high (sine of elevation)
 FINE_EVOLUTION = 3.0  # small features evolve this much faster
+_NORMAL = NormalDist()
 NOISE_IMAGE = owned_name("Cloud Noise")
 SHADOW_NOISE_IMAGE = owned_name("Cloud Shadow Noise")
 DENSITY_GROUP = owned_name("Cloud Density")
@@ -78,14 +85,14 @@ NO_SHADOW_KINDS = ("cirrus", "cirrostratus", "cirrocumulus")  # thin high cloud:
 
 # kind: (feature size m, streak stretch, warp, softness, opacity, sun-reach fraction of thickness)
 KIND_SHAPE: dict[str, tuple[float, float, float, float, float, float]] = {
-    "cirrus": (5000.0, 6.0, 0.9, 0.45, 0.55, 0.3),
+    "cirrus": (5000.0, 6.0, 0.9, 0.3, 0.55, 0.3),
     "cirrostratus": (20000.0, 1.5, 0.4, 0.9, 0.45, 0.2),
-    "cirrocumulus": (600.0, 1.2, 0.5, 0.3, 0.6, 0.3),
-    "altocumulus": (1400.0, 1.3, 0.6, 0.3, 0.85, 0.6),
+    "cirrocumulus": (600.0, 1.2, 0.5, 0.17, 0.6, 0.3),
+    "altocumulus": (1400.0, 1.3, 0.6, 0.17, 0.85, 0.6),
     "altostratus": (15000.0, 1.3, 0.5, 0.9, 0.9, 0.4),
-    "stratocumulus": (2500.0, 1.2, 0.6, 0.28, 0.95, 0.6),
+    "stratocumulus": (2500.0, 1.2, 0.6, 0.15, 0.95, 0.6),
     "stratus": (18000.0, 1.2, 0.4, 0.8, 0.95, 0.3),
-    "cumulus": (1100.0, 1.0, 0.7, 0.22, 1.0, 1.0),
+    "cumulus": (1100.0, 1.0, 0.7, 0.12, 1.0, 1.0),
 }
 
 
@@ -318,7 +325,8 @@ def layer_group(quality: Quality) -> "bpy.types.ShaderNodeTree":
     seen = add_density(b, "Density Here", here, uv.outputs[0], warp, layer["base"], layer["fine"], 5)
 
     # The heights: sideways along the view by thickness / (samples * sine of the angle to the sheet), but no more than the
-    # step at which they would come apart. Composited from the base up: what is still clear, and how high the cloud seen is.
+    # step at which they would come apart. From the base up, the densest
+    # read is what is seen (stacking them would build faint edges up to solid cloud), and what each adds tells how high it is.
     height = b.add("ShaderNodeSeparateXYZ", "Height Values", 1)
     b.link(i["Height"], height.inputs[0])
     thickness_r, max_step, taper = height.outputs
@@ -332,7 +340,6 @@ def layer_group(quality: Quality) -> "bpy.types.ShaderNodeTree":
     uv_step = b.vmath("Height Step In Noise", "SCALE", along_uv.outputs[0], col=5, scale=across.outputs[0])
     taper_vector = b.add("ShaderNodeCombineXYZ", "Taper Vector", 2)
     b.link(b.math("Taper Down", "MULTIPLY", taper, -1.0, col=2).outputs[0], taper_vector.inputs["Z"])
-    clear = b.math("Clear At Base", "SUBTRACT", 1.0, seen, col=6).outputs[0]
     lifted = 0.0  # sum of what is seen at each height times that height
     for k in range(1, n + 1):
         at = b.vmath(f"Height {k} Position", "MULTIPLY_ADD", uv_step.outputs[0], (float(k),) * 3, col=6)
@@ -340,12 +347,12 @@ def layer_group(quality: Quality) -> "bpy.types.ShaderNodeTree":
         base_k = b.vmath(f"Height {k} Base", "MULTIPLY_ADD", taper_vector.outputs[0], ((k / n) ** 2,) * 3, col=6)  # squared: a dome, not a cone
         b.link(layer["base"], base_k.inputs[2])
         d = add_density(b, f"Density Height {k}", height_density_group(), at.outputs[0], None, base_k.outputs[0], None, 7)
-        shown = b.math(f"Height {k} Seen", "MULTIPLY", clear, d, col=8).outputs[0]
+        densest = b.math(f"Height {k} Densest", "MAXIMUM", seen, d, col=8).outputs[0]
+        shown = b.math(f"Height {k} Seen", "SUBTRACT", densest, seen, col=8).outputs[0]
         lift = b.math(f"Height {k} Lift", "MULTIPLY_ADD", shown, k / n, col=9)
         b._feed(lift.inputs[2], lifted)
         lifted = lift.outputs[0]
-        clear = b.math(f"Height {k} Clear", "SUBTRACT", clear, shown, col=9).outputs[0]
-    seen = b.math("Density Seen", "SUBTRACT", 1.0, clear, col=10, clamp=True).outputs[0]
+        seen = densest
     top = b.math("Height Seen", "DIVIDE", lifted, b.math("Density Seen Floor", "MAXIMUM", seen, 0.001, col=10).outputs[0], col=11, clamp=True)
     low = b.math("Lowness", "SUBTRACT", 1.0, top.outputs[0], col=11).outputs[0]
     d0 = settle("Density Lit", seen, mean_density, 6)
@@ -464,17 +471,19 @@ def build_clouds(tree: "bpy.types.NodeTree", quality: Quality) -> None:
 
     sun = runtime_input(b, "sun_direction", 0)
     sun_col = runtime_input(b, "cloud_sun_rgb", 0)
-    amb_tint = b.add("ShaderNodeRGB", "Cloud Ambient Colour", 0)
-    amb_tint.outputs[0].default_value = (0.8, 0.85, 0.95, 1.0)
-    # Shaded cloud takes the sky's own colour in that direction (so twilight glow and night darkness come for free).
-    amb = b.vmath("Cloud Ambient From Sky", "MULTIPLY", tree.nodes[owned_name("Sky Colour")].outputs["Colour"], amb_tint.outputs[0], col=1)
+    ambient = runtime_input(b, "cloud_ambient_rgb", 0)
+    # The air in front of far cloud has the sky's colour; under an overcast it lies in the shade and has the deck's.
+    air = b.add("ShaderNodeMix", "Cloud Air Colour", 1, data_type="VECTOR", clamp_factor=True)
+    b.link(runtime_input(b, "cloud_overcast", 0), air.inputs[0])
+    b.link(tree.nodes[owned_name("Sky Colour")].outputs["Colour"], air.inputs[4])
+    b.link(ambient, air.inputs[5])
 
     group = layer_group(quality)
     depth = 0.0  # minus the optical depth of the layers so far, for the light of the sun disc, moon and stars
     for slot in reversed(range(MAX_LAYERS)):  # slots hold the layers lowest first: composite the highest first
         node = b.add("ShaderNodeGroup", f"Cloud Layer {slot}", 2)
         node.node_tree = group
-        for name, socket in (("Direction", view), ("Sun Direction", sun), ("Sun Colour", sun_col), ("Ambient Colour", amb.outputs[0]), ("Sky Colour", tree.nodes[owned_name("Sky Colour")].outputs["Colour"])):
+        for name, socket in (("Direction", view), ("Sun Direction", sun), ("Sun Colour", sun_col), ("Ambient Colour", ambient), ("Sky Colour", air.outputs[1])):
             b.link(socket, node.inputs[name])
         for field, socket in layer_sockets(b, slot, 0).items():
             b.link(socket, node.inputs[_label(field)])
@@ -559,20 +568,20 @@ def _layer_values(layer: CloudLayer, quality: Quality, clock_s: float, sun: Vec3
     haze_per_m = 3.912 / (CLEAR_AIR_KM * 1000.0) * (1.0 - math.exp(-thinning)) / thinning  # Koschmieder, mean over the path
     values["step"] = (step[0], step[1], 0.0)
 
-    # Density = (contrast * noise - threshold) / softness, clamped. The noise is roughly 0.5 +- 0.1: stretch it to +-0.22,
-    # then threshold so that about ``coverage`` of the sky is above it (a normal curve: slope -0.7 per unit of coverage
-    # around 0.5); fully covered near 1. The noise is R cos + G sin of the two fields: one pattern turning into another.
+    # Density = contrast * noise / softness + level, clamped. The noise is close to a normal curve, so the level that puts
+    # ``coverage`` of the sky above half density follows from its spread; 3 deviations are all or nothing.
+    # The noise is R cos + G sin of the two fields: one pattern turning into another.
     contrast, edge = 2.2, max(softness, 0.02)
-    threshold = 0.85 - 0.7 * layer.coverage - 0.35 * min(max(6.0 * layer.coverage - 4.8, 0.0), 1.0)
     weights = cloudnoise.octave_weights(NOISE_OCTAVES[quality])
+    spread = contrast * cloudnoise.SPREAD[4] * math.hypot(*weights) / edge
+    centre = 0.5 + spread * _NORMAL.inv_cdf(min(max(layer.coverage, 0.00135), 0.99865))
     turn = clock_s * 0.5 * math.pi / EVOLUTION_SECONDS
-    for name, weight, speed, level in (("base", weights[0], 1.0, (0.5 - threshold) / edge), ("fine", weights[1], FINE_EVOLUTION, 0.0)):
+    for name, weight, speed, level in (("base", weights[0], 1.0, centre), ("fine", weights[1], FINE_EVOLUTION, 0.0)):
         gain = contrast * weight / edge
         r, g = gain * math.cos(turn * speed), gain * math.sin(turn * speed)
         values[name] = (r, g, level - 0.5 * (r + g))  # the fields are centred on 0.5
     # Far away: the mean density, and how fast the gaps close at a slant: each feature size a ray moves sideways inside the
     # layer's depth is another chance, (1 - mean), to meet cloud (see ``slant_cover``).
-    centre, spread = (0.5 - threshold) / edge, contrast * cloudnoise.SPREAD[4] * math.hypot(*weights) / edge
     mean = _mean_density(centre, spread)
     slant_m = layer.thickness_m / size * EARTH_RADIUS_M
     slant_depth = -math.log(max(1.0 - mean, 1e-6)) * slant_m
@@ -624,15 +633,36 @@ def shadow_values(
     return out
 
 
-def clouds_runtime(simulated_seconds: float, sun_direction: Vec3) -> dict[str, float | tuple]:
+def overcast_share(cloud_cover: float) -> float:
+    """How much of an overcast's light a cloud cover (0 to 1) makes: near 0 up to half cover, since the sun still reaches the
+    ground between the clouds, then rising fast to 1. The exponent is that of Kasten and Czeplak (1980) for sunlight at the ground."""
+    return min(max(cloud_cover, 0.0), 1.0) ** 3.4
+
+
+def clouds_runtime(
+    simulated_seconds: float, sun_direction: Vec3, params: AtmosphereParams, cloud_cover: float = 0.0
+) -> dict[str, float | tuple]:
     """The clouds' runtime values for a moment (pure: no node or scene is touched; ``runtime.write_runtime`` stores them).
 
     ``cloud_clock_s`` is the wind and evolution clock in seconds; ``cloud_sun_rgb`` the sunlit cloud colour (linear,
-    in the sky's radiance scale): the beam (W/m2 / 1000, capped at 1.2) times ``SUN_GAIN`` times the sun's colour at
-    its elevation, from the unit ``sun_direction`` (world axes). The shaded colour follows the sky itself.
+    in the sky's radiance scale): what the Sun lamp gives a white surface facing it, times ``CLOUD_REFLECTANCE``, in the
+    sun's colour at its elevation, from the unit ``sun_direction`` (world axes); less under an overcast, whose layers shade each other. ``cloud_ambient_rgb`` is the colour of cloud in shade: lit
+    by the whole sky of ``params``, not by the piece of it behind the cloud, and by the sunlit ground, whose light is what makes
+    the underside of a cloud grey and not blue. Under an overcast (``cloud_cover``, 0 to 1) the open sky's part goes, and the
+    ground's part stands for the daylight that comes through the deck. ``cloud_overcast`` is ``overcast_share``.
     """
-    elevation_deg = math.degrees(math.asin(min(max(sun_direction[2], -1.0), 1.0)))
-    light = sun_light(elevation_deg, 0.0)
-    beam = min(light.irradiance_w_m2 / 1000.0, 1.2) * SUN_GAIN
-    r, g, bl = light.rgb
-    return {"cloud_clock_s": float(simulated_seconds), "cloud_sun_rgb": (r * beam, g * beam, bl * beam)}
+    elevation_rad = math.asin(min(max(sun_direction[2], -1.0), 1.0))
+    light = sun_light(math.degrees(elevation_rad), 0.0)
+    white = light.irradiance_w_m2 * SUN_WHITE_PER_W_M2
+    overcast = overcast_share(cloud_cover)
+    ground = white * max(sun_direction[2], 0.0)
+    ambient = tuple(
+        0.5 * (1.0 - overcast) * sky + 0.5 * GROUND_ALBEDO * (sky + ground * sun)
+        for sky, sun in zip(sky_mean(params, elevation_rad), light.rgb, strict=True)
+    )
+    return {
+        "cloud_clock_s": float(simulated_seconds),
+        "cloud_sun_rgb": tuple(c * white * CLOUD_REFLECTANCE * (1.0 - overcast) for c in light.rgb),
+        "cloud_ambient_rgb": ambient,
+        "cloud_overcast": overcast,
+    }

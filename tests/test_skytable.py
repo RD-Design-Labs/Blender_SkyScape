@@ -186,3 +186,21 @@ def test_a_blank_table_reads_black():
     el, az = _random_upper_directions(50, 3)
     for sun_deg in (60.0, 2.0, -20.0):
         assert np.all(skytable.lookup(table, math.radians(sun_deg), el, az, fade_per_deg=0.3) == 0.0)
+
+
+@pytest.mark.parametrize("sun_deg", [60.0, 17.0, 3.0, -8.0])
+@pytest.mark.parametrize("multiple", [False, True], ids=["ss", "ms"])
+def test_sky_mean_is_the_average_of_the_model_over_the_upper_sky(sun_deg, multiple):
+    """Against random directions of the model itself, uniform on the hemisphere."""
+    params = _params("alt0-aer1", multiple)
+    el, az = _random_upper_directions(20000, 7)
+    expected = sky_radiance(params, math.radians(sun_deg), el, az).mean(axis=0)
+    assert np.array(skytable.sky_mean(params, math.radians(sun_deg))) == pytest.approx(expected, rel=0.08)
+
+
+def test_sky_mean_moves_smoothly_and_fades_below_the_table():
+    params = _params("alt0-aer1", True)
+    values = np.array([skytable.sky_mean(params, math.radians(e)) for e in np.arange(-25.0, 70.0, 0.25)])
+    assert (values > 0.0).all() and np.abs(np.diff(np.log(values), axis=0)).max() < 0.25
+    below = values[0] / values[52]  # 25 and 12 degrees down: the lookup's own fade
+    assert below == pytest.approx(math.exp(-13.0 * skytable.below_fade_per_deg(params)), rel=1e-6)

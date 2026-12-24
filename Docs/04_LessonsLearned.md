@@ -455,3 +455,14 @@ heights and the silhouette falls apart into stacked plates; a taper linear in he
 screen space instead would have separated clouds from their shadows and wind. The heights share the warp of the base (one read each).
 The camera's height comes from the scene camera when the sky updates (frame change or any setting), like the shadow plane: the free viewport is not followed.
 `run_tests_local.ps1` drops `-k`: select tests by node id. Its summary line is the only proof of a finished run (test names contain "failed").
+
+## [clouds] [hdri] What the photographs showed: blue clouds, and a coverage that was not one (2026-12-24)
+Shaded cloud took the colour of the sky behind it, so a nearly solid deck looked like clear sky. A cloud is lit by the whole sky and by the sunlit ground: that sum
+(`clouds_runtime`, `skytable.sky_mean`) is grey. Sunlit cloud is now tied to what the Sun lamp gives a white surface, so clouds and scene share one sun.
+Coverage: the threshold was a straight line that only fitted near 0.5. A layer set to 0.45 covered 0.16 of the sky and one set to 0.3 covered 0.04, while the Sun strength used the set
+value. It now comes from the spread of the noise (inverse normal curve). The Sky Condition recipe had been tuned around the error and had to be redone, by oktas.
+Stacking the height reads by alpha built faint edges up to solid cloud (10% became 21 to 31% straight overhead): the densest read is what is seen.
+The mean of the sky needs many elevations: in twilight the light is a thin band at the horizon (12 steps were up to 29% off, 48 within 2%).
+
+## [eevee] [panorama] EEVEE renders panoramas only from Blender 5.3 (2026-12-24)
+5.0, 5.1 and 5.2 accept `camera.type = "PANO"` with EEVEE and silently render a perspective view. The middle of an equirectangular image is the camera's forward (+Y for rotation 90, 0, 0).

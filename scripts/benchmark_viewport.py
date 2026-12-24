@@ -25,7 +25,7 @@ import gpu
 
 from skyscape.astro.coords import horizontal_to_direction as hd
 from skyscape.sky.cloud_nodes import build_clouds, clouds_runtime, layers_runtime
-from skyscape.sky.cloudmodel import build_sky_state
+from skyscape.sky.cloudmodel import build_sky_state, effective_cloud_cover
 from skyscape.sky.runtime import write_runtime
 from skyscape.sky.scene_setup import create_sky
 from skyscape.sky.shadow_plane import build_shadow_plane, update_shadow_plane
@@ -61,7 +61,7 @@ def percentile(values: list[float], pct: float) -> float:
 def move_clouds(handle, state, tier: str, clock_s: float, sun_dir, shadow: bool = True) -> None:
     """One cloud step: the values the sky reads, the shadow plane's pattern, and the scene tag. Without the tag Blender does not
     notice the custom properties and the redraw shows (and times) the old sky."""
-    write_runtime(handle.user_scene, layers_runtime(state.layers, tier, clock_s, sun_dir) | clouds_runtime(clock_s, sun_dir))
+    write_runtime(handle.user_scene, layers_runtime(state.layers, tier, clock_s, sun_dir) | clouds_runtime(clock_s, sun_dir, atmosphere_params(state, tier, 0.0), effective_cloud_cover(state)))
     if shadow:
         update_shadow_plane(handle, state.layers, tier, clock_s, sun_dir)
     handle.user_scene.update_tag()

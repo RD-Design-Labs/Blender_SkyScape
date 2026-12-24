@@ -14,7 +14,7 @@ from skyscape.sky.cloudmodel import CloudKind, CloudLayer, build_sky_state
 bpy = pytest.importorskip("bpy")
 
 from skyscape.sky.cloud_nodes import (  # isort: skip
-    DRIFT_FOLD, KIND_SHAPE, NO_SHADOW_KINDS, SUN_GAIN, SUN_SAMPLES, build_clouds, celestial_transmittance, clouds_runtime,
+    CLOUD_REFLECTANCE, DRIFT_FOLD, KIND_SHAPE, NO_SHADOW_KINDS, SUN_SAMPLES, build_clouds, celestial_transmittance, clouds_runtime,
     layer_distance_m, layers_runtime, shadow_base_m, shadow_layers, shadow_values,
     slant_cover,
 )
@@ -22,6 +22,8 @@ from skyscape.sky.cloudmodel import MAX_LAYERS  # isort: skip
 from skyscape.sky import cloudnoise  # isort: skip
 from skyscape.sky.lighting import sun_light  # isort: skip
 from skyscape.sky.runtime import FIELDS, LAYER_FIELDS, write_runtime  # isort: skip
+from skyscape.sky.skytable import sky_mean  # isort: skip
+from skyscape.sky.sun_light import SUN_ENERGY_PER_W_M2  # isort: skip
 from skyscape.sky.world_nodes import atmosphere_params, build_world, sky_tree, world_runtime  # isort: skip
 
 pytestmark = pytest.mark.blender
@@ -30,6 +32,7 @@ KINDS = get_args(CloudKind)
 STATE = build_sky_state(0.0, 1)
 IDENTITY = ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0))
 SUN = (0.0, 0.6, 0.8)  # 53 degrees up, toward north
+DRAFT_SKY = atmosphere_params(STATE, "draft", 0.0)
 WORLD_VALUES = world_runtime(SUN, (0.0, 0.0, -1.0), IDENTITY, {}, atmosphere_params(STATE, "draft", 0.0))
 
 
@@ -64,7 +67,7 @@ def _render_zenith(world, size=24, samples=4, fov_deg=60.0, seconds=0.0, sky=Non
     ``sky`` replaces ``WORLD_VALUES`` (another sun, moon or night), with ``sun`` the direction the clouds are lit from."""
     scene = bpy.data.scenes.new("cloud render")
     scene.world = world
-    write_runtime(scene, (sky or WORLD_VALUES) | layers_runtime(*_shown.get(world.name, ((), "draft")), seconds, sun) | clouds_runtime(seconds, sun) | (extra or {}))  # the world reads the moment from the scene that renders
+    write_runtime(scene, (sky or WORLD_VALUES) | layers_runtime(*_shown.get(world.name, ((), "draft")), seconds, sun) | clouds_runtime(seconds, sun, DRAFT_SKY) | (extra or {}))  # the world reads the moment from the scene that renders
     scene.render.engine = "CYCLES"
     scene.cycles.samples = samples
     scene.cycles.device = "CPU"
@@ -312,7 +315,7 @@ def test_stars_shine_between_scattered_far_clouds(world):
     one even sheet, which would hide them at a cover of 15%."""
     view = {"size": 32, "samples": 16, "fov_deg": 1.0, "sky": STARS_ONLY, "sun": DOWN, "elevation_deg": 8.0}
     clear = _render_zenith(world, **view).mean()
-    layer = CloudLayer("cumulus", 1500.0, 1.0, 0.45, 0.0, 0.0, 11)  # no depth: no gap closes at a slant
+    layer = CloudLayer("cumulus", 1500.0, 1.0, 0.16, 0.0, 0.0, 11)  # no depth: no gap closes at a slant
     _clouds(world, (layer,), "standard")
     values = layers_runtime((layer,), "standard", 0.0, DOWN)
     mean, slant, _scale = values["cloud0_far"]
@@ -326,13 +329,26 @@ def test_stars_shine_between_scattered_far_clouds(world):
     assert share == pytest.approx(expected, abs=0.05)
 
 
+@pytest.mark.parametrize("kind", ["cumulus", "cirrocumulus"])
+def test_height_adds_no_cover_straight_up(world, kind):
+    """From below a cloud hides the sky its base covers, however tall it is."""
+    view = {"size": 64, "samples": 1, "fov_deg": 120.0, "sky": STARS_ONLY, "sun": DOWN}
+    clear = _render_zenith(world, **view)
+    hidden = []
+    for thickness_m in (1.0, 900.0):
+        _clouds(world, (CloudLayer(kind, 9000.0, thickness_m, 0.3, 0.0, 0.0, 3),), "standard")
+        middle = (_render_zenith(world, **view) / clear)[24:40, 24:40]  # within 25 degrees of the zenith
+        hidden.append(1.0 - float(middle.mean()))
+    assert hidden[0] > 0.05 and hidden[1] == pytest.approx(hidden[0], abs=0.06)
+
+
 def _patch_height(world, thickness_m, elevation_deg):
     """Height, in pixels, of the unbroken vertical run of cloud an average cloud pixel is part of."""
     runs = []
     for seed in (3, 11):
         view = {"size": 96, "samples": 4, "fov_deg": 12.0, "sky": STARS_ONLY, "sun": DOWN, "elevation_deg": elevation_deg}
         clear = _render_zenith(world, **view)
-        _clouds(world, (CloudLayer("cumulus", 1500.0, thickness_m, 0.4, 0.0, 0.0, seed),), "standard")
+        _clouds(world, (CloudLayer("cumulus", 1500.0, thickness_m, 0.16, 0.0, 0.0, seed),), "standard")
         hidden = _render_zenith(world, **view) < 0.5 * clear
         build_world(world, STATE, "draft")  # clear again
         for column in hidden.T:
@@ -370,6 +386,17 @@ def test_a_higher_camera_is_nearer_to_the_layers_down_to_half_way():
     assert rises(600.0) == [900.0, 3400.0]
     assert rises(1400.0) == [750.0, 2600.0]  # past half way to a layer its sheet keeps that distance
     assert rises(9000.0) == [750.0, 2000.0]
+
+
+@pytest.mark.parametrize("coverage", [0.1, 0.3, 0.5, 0.8])
+@pytest.mark.parametrize("quality", ["draft", "standard"])
+@pytest.mark.parametrize("kind", ["cumulus", "altocumulus", "cirrus", "stratus"])
+def test_a_layer_covers_the_share_of_the_sky_it_says(kind, quality, coverage):
+    """Measured on the noise itself: the part of the pattern that is at least half dense."""
+    values = layers_runtime((_layer(kind, coverage=coverage),), quality, 0.0, SUN)
+    noise = cloudnoise.build_noise().reshape(-1, 4)[::5]
+    density = noise[:, :2] @ np.array(values["cloud0_base"][:2]) + values["cloud0_base"][2]
+    assert (density > 0.5).mean() == pytest.approx(coverage, abs=0.07)
 
 
 @pytest.mark.parametrize("coverage", [0.1, 0.45, 0.85, 1.0])
@@ -428,24 +455,38 @@ def test_evolution_alone_changes_the_pattern_without_wind(world):
     assert np.abs(t0 - later).mean() > 0.02 * t0.mean()
 
 
-def test_cloud_ambient_takes_the_sky_without_the_sun_disc(world):
-    """Shaded cloud is tinted by the sky colour in its direction; a cloud in front of the sun must not pick up the disc."""
-    _clouds(world, (_layer(),), "draft")
-    link = sky_tree(world).nodes[owned_name("Cloud Ambient From Sky")].inputs[0].links[0]
-    assert link.from_node.name == owned_name("Sky Colour")
-    assert link.from_socket.name == "Colour"  # the table lookup's output: the sky without the disc
+def test_shaded_cloud_is_lit_by_the_whole_sky_and_the_ground():
+    """Not by the piece of sky behind it: its underside is much greyer than the blue sky, and an overcast is grey."""
+    values = [clouds_runtime(0.0, SUN, DRAFT_SKY, cover)["cloud_ambient_rgb"] for cover in (0.0, 0.5, 1.0)]
+    sky = sky_mean(DRAFT_SKY, math.asin(SUN[2]))
+    blue, clear, _half, overcast = (rgb[2] / rgb[0] for rgb in (sky, *values))
+    assert blue > 1.6 and clear < 0.75 * blue and overcast < clear and 0.8 < overcast < 1.5
+    assert values[0] > values[1] > values[2]  # more cloud, less light
+    night = clouds_runtime(0.0, DOWN, DRAFT_SKY)["cloud_ambient_rgb"]
+    assert 0.0 < max(night) < 1e-3 * max(values[0])
 
 
-def test_clouds_runtime_gives_the_clock_and_the_old_sun_colour():
-    """The colour is what the per-frame node write used to set: beam (W/m2 / 1000, capped at 1.2) x SUN_GAIN x the sun's rgb."""
-    values = clouds_runtime(1234.5, SUN)
-    assert set(values) == {"cloud_clock_s", "cloud_sun_rgb"}
-    assert values["cloud_clock_s"] == 1234.5
+def test_the_shaded_colour_comes_from_the_scene_and_the_haze_turns_grey_under_an_overcast(world):
+    build_clouds(sky_tree(world), "draft")
+    nodes = sky_tree(world).nodes
+    layer, air = nodes[owned_name("Cloud Layer 0")], nodes[owned_name("Cloud Air Colour")]
+    assert _feeder(layer.inputs["Ambient Colour"]).attribute_name == "skyscape_rt_cloud_ambient_rgb"
+    assert _feeder(layer.inputs["Sky Colour"]) == air
+    assert _feeder(air.inputs[0]).attribute_name == "skyscape_rt_cloud_overcast"
+    assert air.inputs[4].links[0].from_node.name == owned_name("Sky Colour")  # the table lookup: the sky without the disc
+
+
+def test_sunlit_cloud_is_as_bright_as_the_sun_lamp_makes_a_white_surface():
+    """The clouds and the scene under them get the same sun: a white surface facing it has the radiance E / pi."""
+    values = clouds_runtime(1234.5, SUN, DRAFT_SKY)
+    assert set(values) == {"cloud_clock_s", "cloud_sun_rgb", "cloud_ambient_rgb", "cloud_overcast"}
+    assert values["cloud_clock_s"] == 1234.5 and values["cloud_overcast"] == 0.0
     light = sun_light(math.degrees(math.asin(SUN[2])), 0.0)
-    beam = min(light.irradiance_w_m2 / 1000.0, 1.2) * SUN_GAIN
-    assert values["cloud_sun_rgb"] == pytest.approx(tuple(c * beam for c in light.rgb), rel=1e-12)
-    below = clouds_runtime(0.0, (0.0, 0.9, -0.43589))
-    assert len(below["cloud_sun_rgb"]) == 3
+    white = light.irradiance_w_m2 * SUN_ENERGY_PER_W_M2 / math.pi
+    assert values["cloud_sun_rgb"] == pytest.approx(tuple(CLOUD_REFLECTANCE * white * c for c in light.rgb), rel=1e-9)
+    assert max(values["cloud_sun_rgb"]) > 3.0 * max(sky_mean(DRAFT_SKY, math.radians(5.0)))  # far brighter than the blue sky
+    assert max(clouds_runtime(0.0, SUN, DRAFT_SKY, 1.0)["cloud_sun_rgb"]) == 0.0  # no sun on the clouds under a full deck
+    assert max(clouds_runtime(0.0, (0.0, 0.9, -0.43589), DRAFT_SKY)["cloud_sun_rgb"]) == 0.0
 
 
 def _feeder(socket):
@@ -527,9 +568,9 @@ def test_cloud_time_edits_no_node_through_runtime_values(world):
     try:
         scene.world = world
         layers = _shown[world.name]
-        write_runtime(scene, WORLD_VALUES | layers_runtime(*layers, 0.0, SUN) | clouds_runtime(0.0, SUN))
+        write_runtime(scene, WORLD_VALUES | layers_runtime(*layers, 0.0, SUN) | clouds_runtime(0.0, SUN, DRAFT_SKY))
         before = _tree_snapshot(world.node_tree)
-        write_runtime(scene, WORLD_VALUES | layers_runtime(*layers, 7200.0, (0.6, 0.0, 0.8)) | clouds_runtime(7200.0, (0.6, 0.0, 0.8)))
+        write_runtime(scene, WORLD_VALUES | layers_runtime(*layers, 7200.0, (0.6, 0.0, 0.8)) | clouds_runtime(7200.0, (0.6, 0.0, 0.8), DRAFT_SKY))
         assert scene["skyscape_rt_cloud_clock_s"] == 7200.0
         assert _tree_snapshot(world.node_tree) == before
     finally:

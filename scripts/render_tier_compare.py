@@ -12,7 +12,7 @@ from mathutils import Vector
 
 from skyscape.astro.coords import horizontal_to_direction as hd
 from skyscape.sky.cloud_nodes import build_clouds, clouds_runtime, layers_runtime
-from skyscape.sky.cloudmodel import build_sky_state
+from skyscape.sky.cloudmodel import build_sky_state, effective_cloud_cover
 from skyscape.sky.runtime import write_runtime
 from skyscape.sky.scene_setup import create_sky, remove_sky
 from skyscape.sky.world_nodes import atmosphere_params, build_world, sky_tree, world_runtime
@@ -37,7 +37,7 @@ for tier in ("draft", "standard", "high"):
     build_clouds(sky_tree(handle.world), tier)
     sun = hd(235.0, 40.0)
     write_runtime(handle.user_scene, world_runtime(sun, (0.0, 0.0, -1.0), IDENTITY, {}, atmosphere_params(state, tier, 0.0)))
-    write_runtime(handle.user_scene, layers_runtime(state.layers, tier, 0.0, sun) | clouds_runtime(0.0, sun))
+    write_runtime(handle.user_scene, layers_runtime(state.layers, tier, 0.0, sun) | clouds_runtime(0.0, sun, atmosphere_params(state, tier, 0.0), effective_cloud_cover(state)))
     sc.render.filepath = os.path.abspath(f"Docs/renders/task20/tier_{tier}.png")
     bpy.ops.render.render(write_still=True)
     remove_sky(bpy.context)
