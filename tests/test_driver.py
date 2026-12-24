@@ -200,3 +200,19 @@ def test_current_moment_is_the_manual_time_without_a_usable_timelapse():
     for s in (off, polar, reversed_range):
         moment = driver.current_moment(s)
         assert (moment.timelapse, moment.utc, moment.simulated_seconds) == (False, driver.moment_utc(s), 43200.0)
+
+
+def test_shift_month_clamps_the_day_and_the_year():
+    assert driver.shift_month(date(2026, 1, 31), 1) == date(2026, 2, 28)
+    assert driver.shift_month(date(2026, 1, 15), -1) == date(2025, 12, 15)
+    assert driver.shift_month(date(2028, 2, 29), 12) == date(2029, 2, 28)
+    assert driver.shift_month(date(1900, 1, 5), -1) == date(1900, 1, 5)
+    assert driver.shift_month(date(2200, 6, 5), 12) == date(2200, 12, 5)
+
+
+def test_set_clock_minutes_writes_the_fields():
+    s = make_settings()
+    for minutes, fields in ((0, (12, 0, "AM")), (750, (12, 30, "PM")), (1439, (11, 59, "PM"))):
+        driver.set_clock_minutes(s, minutes)
+        assert (s.hour12, s.minute, s.meridiem) == fields
+        assert driver.clock_hours(s) * 60 == pytest.approx(minutes)

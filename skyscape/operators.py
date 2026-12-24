@@ -7,9 +7,10 @@ instead of raising. Network use is limited to ``lookup_online`` and ``open_map``
 import random
 import urllib.parse
 import webbrowser
+from datetime import UTC, date, datetime
 
 import bpy
-from bpy.props import EnumProperty
+from bpy.props import EnumProperty, IntProperty
 from bpy.types import Operator
 
 from . import properties
@@ -186,6 +187,54 @@ class SKYSCAPE_OT_apply_event(Operator):
         return {"FINISHED"}
 
 
+def _apply_date(settings, day: date) -> None:
+    """Write a date into the settings and move the sky once."""
+    with properties.quiet():
+        settings.year, settings.month, settings.day = day.year, day.month, day.day
+    properties.refresh_time(settings)
+
+
+class SKYSCAPE_OT_set_date(Operator):
+    bl_idname = "skyscape.set_date"
+    bl_label = "Set Date"
+    bl_description = "Use this day"
+    bl_options = {"UNDO", "INTERNAL"}
+
+    year: IntProperty()
+    month: IntProperty()
+    day: IntProperty()
+
+    def execute(self, context):
+        _apply_date(_settings(context), date(self.year, self.month, self.day))
+        return {"FINISHED"}
+
+
+class SKYSCAPE_OT_shift_month(Operator):
+    bl_idname = "skyscape.shift_month"
+    bl_label = "Change Month"
+    bl_description = "Move the date by whole months"
+    bl_options = {"UNDO", "INTERNAL"}
+
+    months: IntProperty(default=1)
+
+    def execute(self, context):
+        settings = _settings(context)
+        _apply_date(settings, driver.shift_month(driver.settings_date(settings), self.months))
+        return {"FINISHED"}
+
+
+class SKYSCAPE_OT_set_today(Operator):
+    bl_idname = "skyscape.set_today"
+    bl_label = "Today"
+    bl_description = "Use today's date at the chosen place"
+    bl_options = {"UNDO", "INTERNAL"}
+
+    def execute(self, context):
+        settings = _settings(context)
+        _apply_date(settings, datetime.now(UTC).astimezone(driver.zone(settings)).date())
+        return {"FINISHED"}
+
+
 class SKYSCAPE_OT_randomize(Operator):
     bl_idname = "skyscape.randomize"
     bl_label = "Randomize"
@@ -231,6 +280,9 @@ CLASSES = (
     SKYSCAPE_OT_paste_coordinates,
     SKYSCAPE_OT_open_map,
     SKYSCAPE_OT_apply_event,
+    SKYSCAPE_OT_set_date,
+    SKYSCAPE_OT_shift_month,
+    SKYSCAPE_OT_set_today,
     SKYSCAPE_OT_randomize,
     SKYSCAPE_OT_bake_timelapse,
 )

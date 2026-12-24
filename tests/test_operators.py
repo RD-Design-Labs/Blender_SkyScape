@@ -222,3 +222,37 @@ def test_operators_use_the_users_settings_when_the_sky_scene_is_active(ui_scene)
     with bpy.context.temp_override(scene=handle.scene):
         assert operators._settings(bpy.context).latitude_deg == pytest.approx(-33.9)
         assert panels._settings(bpy.context).latitude_deg == pytest.approx(-33.9)
+
+
+def test_set_date_moves_the_sun_once(ui_scene, monkeypatch):
+    bpy.ops.skyscape.create_sky()
+    calls, real = [], driver.update_sky_time
+    monkeypatch.setattr(driver, "update_sky_time", lambda *a, **k: calls.append(1) or real(*a, **k))
+    before = tuple(ui_scene["skyscape_rt_sun_direction"])
+    assert bpy.ops.skyscape.set_date(year=2026, month=12, day=23) == {"FINISHED"}
+    s = ui_scene.skyscape
+    assert (s.year, s.month, s.day, calls) == (2026, 12, 23, [1])
+    assert tuple(ui_scene["skyscape_rt_sun_direction"]) != before
+
+
+def test_shift_month_and_today(ui_scene):
+    from datetime import UTC, datetime
+
+    s = ui_scene.skyscape
+    s.month, s.day = 1, 31
+    bpy.ops.skyscape.shift_month(months=1)
+    assert (s.year, s.month, s.day) == (2026, 2, 28)
+    bpy.ops.skyscape.set_today()
+    assert abs((driver.settings_date(s) - datetime.now(UTC).date()).days) <= 1
+
+
+def test_solar_slider_is_the_same_time_as_the_fields(ui_scene):
+    s = ui_scene.skyscape
+    s.time_mode = "solar"
+    bpy.ops.skyscape.create_sky()
+    before = tuple(ui_scene["skyscape_rt_sun_direction"])
+    s.solar_hours = 13.5
+    assert (s.hour12, s.minute, s.meridiem) == (1, 30, "PM") and s.solar_hours == pytest.approx(13.5)
+    assert tuple(ui_scene["skyscape_rt_sun_direction"]) != before
+    s.solar_hours = 24.0
+    assert (s.hour12, s.minute, s.meridiem) == (11, 59, "PM")  # the end of the chosen day, not the next one

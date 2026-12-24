@@ -4,6 +4,8 @@ Main panel: Create Sky, then Place, Time (with a collapsed Timelapse sub-panel) 
 collapsed Advanced panel with five sub-panels: Clouds, Atmosphere, Sun & Light, Moon & Night, North & Scene.
 """
 
+import calendar
+
 import bpy
 from bpy.types import Panel
 
@@ -32,6 +34,12 @@ def _lines(layout, lines):
     col = layout.column(align=True)
     for line in lines:
         col.label(text=line)
+
+
+def _popup(layout, panel: str, text: str, icon: str = "NONE"):
+    """A button that opens a panel as a popup, which stays open between clicks."""
+    button = layout.operator("wm.call_panel", text=text, icon=icon)
+    button.name, button.keep_open = panel, True
 
 
 class SKYSCAPE_PT_main(_Base, Panel):
@@ -91,18 +99,74 @@ class SKYSCAPE_PT_time(_Base, Panel):
 
     def draw(self, context):
         s, layout = _settings(context), self.layout
-        layout.row().prop(s, "time_mode", expand=True)
+        moment = driver.current_moment(s)
+        row = layout.row()
+        row.enabled = not moment.timelapse  # the frame range sets the time then; the date still picks its day
+        row.prop(s, "time_mode", expand=True)
+        _popup(layout.row(), "SKYSCAPE_PT_calendar", driver.date_text(driver.settings_date(s)))
+        row = layout.row(align=True)
+        row.enabled = not moment.timelapse
+        if s.time_mode == "clock":
+            row.operator("skyscape.clock_dial", text=driver.clock_text(driver.local_naive(s)))
+        else:
+            row.prop(s, "solar_hours", slider=True)
+        _popup(row, "SKYSCAPE_PT_exact_time", "", icon="DOWNARROW_HLT")
+        if moment.timelapse:
+            local = moment.utc.astimezone(driver.zone(s))
+            layout.label(text=f"Frame {s.id_data.frame_current}: {driver.date_text(local)}, {driver.clock_text(local)}")
+        elif s.tl_enabled:
+            layout.label(text="Timelapse span does not occur: manual time", icon="ERROR")
+        row = layout.row(align=True)
+        row.operator_menu_enum("skyscape.apply_event", "event", text="Event Presets")
+        _lines(layout.box(), driver.day_readout(s))
+
+
+class SKYSCAPE_PT_calendar(_Base, Panel):
+    """The calendar popup of the date button. The arrows move the chosen date itself, so grid, fields and sky agree."""
+
+    bl_idname = "SKYSCAPE_PT_calendar"
+    bl_label = "Date"
+    bl_options = {"INSTANCED"}  # only opened as a popup, never listed in the sidebar
+
+    def draw(self, context):
+        s, layout = _settings(context), self.layout
+        chosen = driver.settings_date(s)
+        row = layout.row(align=True)
+        row.operator("skyscape.shift_month", text="", icon="REW").months = -12
+        row.operator("skyscape.shift_month", text="", icon="TRIA_LEFT").months = -1
+        title = row.row()
+        title.alignment = "CENTER"
+        title.label(text=f"{chosen:%B} {chosen.year}")
+        row.operator("skyscape.shift_month", text="", icon="TRIA_RIGHT").months = 1
+        row.operator("skyscape.shift_month", text="", icon="FF").months = 12
+        grid = layout.grid_flow(row_major=True, columns=7, even_columns=True, even_rows=True, align=True)
+        for name in ("Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"):
+            grid.label(text=name)
+        for day in calendar.Calendar(firstweekday=6).itermonthdays(chosen.year, chosen.month):
+            if day == 0:
+                grid.label(text="")
+                continue
+            button = grid.operator("skyscape.set_date", text=str(day), depress=day == chosen.day)
+            button.year, button.month, button.day = chosen.year, chosen.month, day
+        layout.operator("skyscape.set_today")
         row = layout.row(align=True)
         row.prop(s, "year", text="")
         row.prop(s, "month", text="")
         row.prop(s, "day", text="")
-        row = layout.row(align=True)
+
+
+class SKYSCAPE_PT_exact_time(_Base, Panel):
+    """The hour, minute and AM/PM fields, to type or keyframe."""
+
+    bl_idname = "SKYSCAPE_PT_exact_time"
+    bl_label = "Exact Time"
+    bl_options = {"INSTANCED"}
+
+    def draw(self, context):
+        s, row = _settings(context), self.layout.row(align=True)
         row.prop(s, "hour12", text="")
         row.prop(s, "minute", text="")
         row.prop(s, "meridiem", text="")
-        row = layout.row(align=True)
-        row.operator_menu_enum("skyscape.apply_event", "event", text="Event Presets")
-        _lines(layout.box(), driver.day_readout(s))
 
 
 class SKYSCAPE_PT_timelapse(_Base, Panel):
@@ -260,6 +324,8 @@ CLASSES = (
     SKYSCAPE_PT_main,
     SKYSCAPE_PT_place,
     SKYSCAPE_PT_manual,
+    SKYSCAPE_PT_calendar,
+    SKYSCAPE_PT_exact_time,
     SKYSCAPE_PT_time,
     SKYSCAPE_PT_timelapse,
     SKYSCAPE_PT_sky,

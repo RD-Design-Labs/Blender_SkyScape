@@ -167,6 +167,23 @@ def manual_simulated_seconds(settings) -> float:
     return clock_hours(settings) * 3600.0
 
 
+YEAR_RANGE = (1900, 2200)
+
+
+def shift_month(day: date, months: int) -> date:
+    """``day`` moved by whole months, kept inside ``YEAR_RANGE``; a day past the new month's end becomes its last day."""
+    first, last = YEAR_RANGE[0] * 12, YEAR_RANGE[1] * 12 + 11
+    year, month0 = divmod(min(max(day.year * 12 + day.month - 1 + months, first), last), 12)
+    return date(year, month0 + 1, min(day.day, calendar.monthrange(year, month0 + 1)[1]))
+
+
+def set_clock_minutes(settings, minutes: int) -> None:
+    """Write a time of day (whole minutes after midnight, 0 to 1439) into the 12-hour fields."""
+    hour, settings.minute = divmod(int(minutes), 60)
+    settings.hour12 = hour % 12 or 12
+    settings.meridiem = "PM" if hour >= 12 else "AM"
+
+
 def current_moment(settings) -> Moment:
     """The moment to show: the timelapse at the scene's current frame, or the manual time when no timelapse is active.
 
@@ -183,9 +200,7 @@ def set_local_time(settings, local: datetime) -> None:
     """Write an aware or naive local datetime into the date and 12-hour time fields (rounded to the minute)."""
     local = (local + timedelta(seconds=30)).replace(second=0, microsecond=0)
     settings.year, settings.month, settings.day = local.year, local.month, local.day
-    settings.hour12 = local.hour % 12 or 12
-    settings.minute = local.minute
-    settings.meridiem = "PM" if local.hour >= 12 else "AM"
+    set_clock_minutes(settings, local.hour * 60 + local.minute)
 
 
 # ---------------------------------------------------------------- sky state (clouds, haze, locks)
@@ -517,6 +532,11 @@ def place_readout(settings) -> list[str]:
 def clock_text(dt: datetime) -> str:
     """12-hour clock text such as ``6:05 AM``."""
     return dt.strftime("%I:%M %p").lstrip("0")
+
+
+def date_text(day: date) -> str:
+    """Date text such as ``Jun 5, 2026``."""
+    return f"{day:%b} {day.day}, {day.year}"
 
 
 def day_readout(settings) -> list[str]:

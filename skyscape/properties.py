@@ -108,6 +108,16 @@ def _on_city_chosen(self, _context):
     apply_city(self, city)
 
 
+def _get_solar_hours(self) -> float:
+    return driver.clock_hours(self)
+
+
+def _set_solar_hours(self, value: float) -> None:
+    with quiet():
+        driver.set_clock_minutes(self, min(round(value * 60.0), 1439))
+    refresh_time(self)
+
+
 class SkyScapeSettings(PropertyGroup):
     # ---- place
     place_name: StringProperty(name="Place", default="Seattle, Washington, US")
@@ -120,7 +130,7 @@ class SkyScapeSettings(PropertyGroup):
     city_results: EnumProperty(name="Results", description="Places found by the last search", items=_city_enum_items, update=_on_city_chosen)
 
     # ---- time
-    year: IntProperty(name="Year", default=2026, min=1900, max=2200, update=refresh_time)
+    year: IntProperty(name="Year", default=2026, min=driver.YEAR_RANGE[0], max=driver.YEAR_RANGE[1], update=refresh_time)
     month: IntProperty(name="Month", default=6, min=1, max=12, update=refresh_time)
     day: IntProperty(name="Day", default=21, min=1, max=31, update=refresh_time)
     hour12: IntProperty(name="Hour", default=12, min=1, max=12, update=refresh_time)
@@ -130,6 +140,12 @@ class SkyScapeSettings(PropertyGroup):
         name="Time mode",
         items=[("clock", "Clock", "Local clock time, with daylight saving"), ("solar", "Solar", "Solar time at the place's longitude: noon is when the sun is highest")],
         default="clock", update=refresh_time,
+    )
+
+    # The Solar mode slider: the hour, minute and AM/PM fields as one number. Those three are what is stored and keyframed.
+    solar_hours: FloatProperty(
+        name="Solar time", description="Hours of solar time: 12 is when the sun is highest", min=0.0, max=24.0, precision=2,
+        options=set(), get=_get_solar_hours, set=_set_solar_hours,
     )
 
     # ---- sky
