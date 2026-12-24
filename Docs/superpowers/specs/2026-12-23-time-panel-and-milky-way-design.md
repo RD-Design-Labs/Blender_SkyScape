@@ -38,7 +38,7 @@ Timelapse off                 Timelapse on
 |---|---|
 | **EXR DWAA through Blender's image saver (chosen)** | 2 s to write, full range, works in 5.0 to 5.3; blocks the interface about 3 s once |
 | WebP / JPEG | 8 bit: bands in a map whose median is 0.3% grey; WebP at quality 95 took 61 s |
-| OpenImageIO in a thread | no pause, but its Python module is unusable in Blender 5.0 |
+| OpenImageIO in a thread | no pause, but it wrote no file in Blender 5.0.1 |
 | Spans that follow sunrise (as before) | the times above would not be plain values, which is what the owner asked to end |
 
 ## Not doing

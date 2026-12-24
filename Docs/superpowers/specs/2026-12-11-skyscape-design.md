@@ -70,6 +70,7 @@ In priority order, from the user:
 ### 5.3 Time and events
 - Time modes: clock (AM/PM), solar time. Hours and minutes entry; AM/PM.
   - *Amended 2026-12-23 (`2026-12-23-ui-cleanup-design.md`):* the date is a calendar popup, clock time a dial over the viewport, solar time a slider.
+  - *Amended 2026-12-23 (`2026-12-23-time-panel-and-milky-way-design.md`):* solar time removed; a timelapse runs from a Start Time to an End Time.
 - Daily events, computed per place and date: astronomical, nautical and civil dawn; sunrise; golden hour (morning, evening); blue hour (morning, evening); solar noon; sunset; civil, nautical and astronomical dusk; solar midnight; moonrise, moonset, moon transit.
 - Yearly events: summer and winter solstice, spring and autumn equinox, next full moon, new moon, supermoon.
 - **Milky Way finder:** best Milky Way core viewing time for the place and date.

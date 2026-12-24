@@ -35,6 +35,7 @@ from ..timeline import TimelapseSpec, simulated_seconds_at_frame, time_at_frame
 from .cloud_nodes import build_clouds, clouds_runtime, layers_runtime, refill_noise
 from .cloudmodel import VISIBILITY_RANGE_KM, CloudLayer, Locks, SkyState, build_sky_state, effective_cloud_cover
 from .lighting import SunLight, kelvin_to_rgb, sun_light
+from .milkyway_map import apply_map
 from .probe_refresh import note_change, note_sun
 from .runtime import write_runtime
 from .scene_setup import SkyHandle
@@ -380,6 +381,7 @@ def build_sky(handle: SkyHandle, settings) -> bool:
     state, quality = effective_state(settings), settings.quality
     build_world(handle.world, state, quality, float(settings.elevation_m), _current_sun_elevation_rad(settings))
     build_clouds(sky_tree(handle.world), quality)
+    apply_map(sky_tree(handle.world), settings.milky_way_size, settings.milky_way_compression)
     finish_build(handle.world, quality)
     if handle.shadow_plane is not None:
         build_shadow_plane(handle, state.layers, quality)
@@ -403,6 +405,13 @@ def refresh_sky(handle: SkyHandle, settings) -> bool:
     return True
 
 
+def show_milky_way(handle: SkyHandle, settings, may_convert: bool = True) -> None:
+    """Show the Milky Way map the settings ask for (``milkyway_map.apply_map``)."""
+    tree = sky_tree(handle.world)
+    if tree is not None and apply_map(tree, settings.milky_way_size, settings.milky_way_compression, may_convert):
+        note_change(handle.world)
+
+
 def refill_blank_table(handle: SkyHandle, settings) -> bool:
     """Refill the generated images of ``handle``'s world whose pixels are gone or belong to another moment of the undo
     history: the sky table and the cloud noise. The table is refilled in place when it is the one the settings give,
@@ -411,6 +420,7 @@ def refill_blank_table(handle: SkyHandle, settings) -> bool:
     if tree is None:
         return False
     did = refill_noise()
+    show_milky_way(handle, settings, may_convert=False)  # an undo can go back to before the download
     image = world_table(handle.world)
     if image is None or table_is_filled(image):
         return did

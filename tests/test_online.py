@@ -161,3 +161,58 @@ def test_http_protocol_errors_degrade_to_a_message(error):
         online.lookup_place("Seattle", transport=broken)
     with pytest.raises(OnlineError):
         online.lookup_elevation_tz(47.6, -122.3, transport=broken)
+
+
+class Reply:
+    """A fake HTTP reply: ``data`` in pieces, claiming ``length`` bytes."""
+
+    def __init__(self, data=b"abcdefgh", length=None, url="https://example.org/file"):
+        self.data, self.url = data, url
+        self.headers = {"Content-Length": str(len(data) if length is None else length)}
+
+    def read(self, _size):
+        piece, self.data = self.data[:3], self.data[3:]
+        return piece
+
+    def geturl(self):
+        return self.url
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc):
+        return False
+
+
+def _download(path, reply, cancelled=lambda: False, url="https://example.org/file"):
+    seen = []
+    done = online.download_file(url, str(path), lambda got, total: seen.append((got, total)), cancelled, opener=lambda *_a, **_k: reply)
+    return done, seen
+
+
+def test_download_writes_the_file_and_reports_progress(tmp_path):
+    done, seen = _download(tmp_path / "f", Reply())
+    assert done and (tmp_path / "f").read_bytes() == b"abcdefgh" and seen[-1] == (8, 8)
+
+
+@pytest.mark.parametrize("reply", [Reply(length=100), Reply(url="http://example.org/file"), Reply(length=10**10)], ids=["cut short", "sent to http", "far too big"])
+def test_a_bad_download_is_an_error_and_leaves_no_file(tmp_path, reply):
+    with pytest.raises(OnlineError):
+        _download(tmp_path / "f", reply)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_cancelled_download_leaves_no_file(tmp_path):
+    assert _download(tmp_path / "f", Reply(), cancelled=lambda: True)[0] is False
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_download_refuses_http_and_explains_a_lost_connection(tmp_path):
+    with pytest.raises(OnlineError):
+        _download(tmp_path / "f", Reply(), url="http://example.org/file")
+
+    def lost(*_a, **_k):
+        raise OSError("unplugged")
+
+    with pytest.raises(OnlineError, match="connection"):
+        online.download_file("https://example.org/file", str(tmp_path / "f"), lambda *_: None, lambda: False, opener=lost)

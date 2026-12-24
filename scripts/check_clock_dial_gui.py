@@ -14,8 +14,8 @@ import bpy
 
 sys.path.insert(0, ".")
 import skyscape
-from skyscape import clock_dial, clockface
-from skyscape.sky import driver
+from skyscape import clock_dial, clockface, milkyway_download
+from skyscape.sky import driver, milkyway_map
 
 args = sys.argv[sys.argv.index("--") + 1 :]
 out, theme, scale = (*args, *("dark", "1.0")[len(args) - 1 :])
@@ -87,7 +87,12 @@ def release():
 
 
 def key(kind):
-    return lambda: (event(kind, "PRESS", *at(0, 0.3)), event(kind, "RELEASE", *at(0, 0.3)))
+    def send():
+        where = at(0, 0.3) if clock_dial.is_open() else (region.x + region.width * 0.4, region.y + region.height * 0.6)
+        event(kind, "PRESS", *where)
+        event(kind, "RELEASE", *where)
+
+    return send
 
 
 def report(label):
@@ -119,12 +124,39 @@ def change_during_timelapse():
     s.condition = 0.7
 
 
+def open_end_dial():
+    with bpy.context.temp_override(window=window, area=area, region=region):
+        bpy.ops.skyscape.clock_dial("INVOKE_DEFAULT", target="END")
+
+
+def report_end(label):
+    return lambda: print("DIAL_RESULT", label, driver.minutes_text(bpy.context.scene.skyscape.tl_end_minutes), "start", time_now())
+
+
+def night_popup(state):
+    """The Moon & Night panel as it looks before, during and after the Milky Way download (nothing is downloaded)."""
+
+    def show():
+        milkyway_map.has_source = lambda: state == "after"
+        milkyway_download.running = lambda: state == "during"
+        milkyway_download.progress = lambda: 0.42
+        with bpy.context.temp_override(window=window, area=area, region=region):
+            event("MOUSEMOVE", "NOTHING", region.x + region.width * 0.4, region.y + region.height * 0.6)
+            bpy.ops.wm.call_panel(name="SKYSCAPE_PT_moon_night", keep_open=True)
+
+    return show
+
+
 STEPS = [
     setup, lambda: None, lambda: shot("sidebar"), open_dial, lambda: shot("dial_noon"),
     press_minute_hand, move(90), move(180), move(270), report("dragged to 12:45"), release, lambda: shot("dial_dragged"),
     key("RET"), report("kept 12:45 closed"), undo, report("undone once to 12:00"),
     open_dial, press_minute_hand, move(300), release, key("ESC"), report("cancelled to 12:00 closed"),
-    calendar_popup, lambda: shot("calendar"), timelapse, lambda: shot("timelapse"), change_during_timelapse, lambda: shot("timelapse_changed"), lambda: (sys.stdout.flush(), os._exit(0)),
+    calendar_popup, lambda: shot("calendar"), timelapse, lambda: shot("timelapse"), change_during_timelapse, lambda: shot("timelapse_changed"),
+    open_end_dial, lambda: shot("dial_end"), press_minute_hand, move(90), release, key("RET"), report_end("end moved to 10:15"),
+    night_popup("before"), lambda: shot("night_before"), key("ESC"), night_popup("during"), lambda: shot("night_during"), key("ESC"),
+    night_popup("after"), lambda: shot("night_after"), key("ESC"),
+    lambda: (sys.stdout.flush(), os._exit(0)),
 ]
 _steps = iter(STEPS)
 

@@ -14,9 +14,9 @@ Download the extension zip (or build it, see below), then in Blender: Edit > Pre
 ## Quick start
 1. Open the SkyScape tab and press **Create Sky**. A separate "SkyScape Sky" scene is shown behind your scene (Background Set) with a Sun light; your own scene is not edited.
 2. **Place:** search a city (offline), paste coordinates, open the map, or (optional) look a place up online.
-3. **Time:** pick the date on a calendar and drag the hands of the clock (or slide the solar time), or pick an event: sunrise, golden hour, blue hour, a solstice, a full moon.
+3. **Time:** pick the date on a calendar and drag the hands of the clock, or pick an event: sunrise, golden hour, blue hour, a solstice, a full moon.
 4. **Sky:** drag the Sky Condition slider from clear to overcast; the seed changes the cloud pattern. Quality (Draft, Standard, High) trades speed for detail.
-5. **Timelapse:** in the Time panel, enable Timelapse to run the sky through a span of time with the timeline; the clouds drift with the wind.
+5. **Timelapse:** press Timelapse in the Time panel, then set a Start Time and an End Time or pick a span (sunrise to sunset, Milky Way night, ...); the clouds drift with the wind.
 6. **Remove Sky** puts your scene back exactly as it was.
 
 SkyScape outputs physical light and does no exposure: set your camera or view exposure yourself.
@@ -42,7 +42,7 @@ blender --command extension build --source-dir skyscape --output-dir dist
 - Design: [Docs/superpowers/specs/2026-12-11-skyscape-design.md](Docs/superpowers/specs/2026-12-11-skyscape-design.md)
 
 ## Data sources and credits
-Everything below ships inside the add-on (about 0.5 MB of data); nothing is downloaded at run time except the optional online city lookup.
+Everything below ships inside the add-on (about 0.5 MB of data); nothing is downloaded at run time except the optional online city lookup and the optional high-resolution Milky Way.
 
 - **Cities:** [GeoNames](https://www.geonames.org/) (`cities15000`, `admin1CodesASCII`), licensed CC BY 4.0: cities of at
   least 100,000 people plus national capitals, in `skyscape/data/cities.csv.gz`, built by `scripts/build_city_db.py`.
@@ -53,6 +53,8 @@ Everything below ships inside the add-on (about 0.5 MB of data); nothing is down
 - **Milky Way:** NASA/Goddard Space Flight Center Scientific Visualization Studio, "Deep Star Maps 2020"
   (<https://svs.gsfc.nasa.gov/4851/>), `starmap_2020_4k_print.jpg` (1024x512, celestial coordinates; shipped as `skyscape/data/milkyway.jpg`), public
   domain. Credit: NASA/GSFC SVS; Gaia DR2: ESA/Gaia/DPAC; Hipparcos and Tycho catalogues (ESA).
+- **High-resolution Milky Way (optional, downloaded only when you press the button):** `milkyway_2020_8k.exr` (137 MB) from the same
+  "Deep Star Maps 2020" (<https://science.nasa.gov/svs/deep-star-maps-2020>). Credit: NASA/GSFC SVS, Ernie Wright (USRA); Gaia DR2: ESA/Gaia/DPAC.
 - **Moon:** NASA/Goddard Space Flight Center Scientific Visualization Studio, "CGI Moon Kit"
   (<https://svs.gsfc.nasa.gov/4720/>), `lroc_color_poles_1k.jpg` (1024x512, equirectangular colour map; shipped as `skyscape/data/moon.jpg`), public domain.
   Credit: NASA/GSFC/Arizona State University (LROC).

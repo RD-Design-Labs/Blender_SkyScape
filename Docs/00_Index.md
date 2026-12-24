@@ -6,12 +6,14 @@
 | v1 implementation | `superpowers/plans/2026-12-11-skyscape-implementation.md` | Tasks 0-19 done (Background Set works; time/coords; sun position; solar events; time zones and DST; moon; planets; stars, sky rotation, Milky Way; offline cities; online lookup, coordinate paste; sun light model; sky condition; timeline; sky scene create/remove; world shader: Nishita atmosphere, stars, Milky Way, moon with phase, planets; cloud layers with lit form, wind and evolution; derived sun lamp and moving cloud-shadow plane; settings, operators and sidebar panels), frame handler, persistence and timelapse drive; Task 20 next |
 | Performance pass | `Done/performance-pass-prompt.md`, numbers in `05_Testing.md` | Done, owner approved the look 2026-12-23, merged to `main`; RTX 3080 run: Standard at 60 fps |
 | UI cleanup and clock dial | `superpowers/specs/2026-12-23-ui-cleanup-design.md` | Built on branch `feature/ui-cleanup` (plan `superpowers/plans/2026-12-23-ui-cleanup.md`), waiting for the owner's look before the merge |
+| Time panel and high-res Milky Way | `superpowers/specs/2026-12-23-time-panel-and-milky-way-design.md` | Built on branch `feature/ui-cleanup` (plan `superpowers/plans/2026-12-23-time-panel-and-milky-way.md`), waiting for the owner's look before the merge |
 
 ## Documents
 | File | What it is |
 |------|------------|
 | `superpowers/specs/2026-12-11-skyscape-design.md` | Approved v1 design: goals, non-goals, anti-goals, decisions |
 | `superpowers/specs/2026-12-23-ui-cleanup-design.md` | UI cleanup: frame-true time, visible randomized values, calendar, viewport clock dial |
+| `superpowers/specs/2026-12-23-time-panel-and-milky-way-design.md` | Start/End Time instead of solar time, span presets, the Milky Way download, its size and compression |
 | `superpowers/plans/2026-12-11-skyscape-implementation.md` | Task-by-task implementation plan |
 | `superpowers/plans/2026-12-12-own-sky-table.md` | Own sky table rewrite (Nishita port, attribute-driven time): done, owner signed off the sheets 2026-12-13, merged to `main`; idea in `Done/own-sky-table.md`. Open owner decisions: Draft twilight (R7), shadow-plane frame time, packing the table |
 | `05_Testing.md` | How to run the tests, why the flags matter, and visual-check records (renders in `renders/task15/`) |
@@ -25,6 +27,7 @@ skyscape/                 the extension (zip root for Blender Extensions)
   timeline.py             frame to simulated UTC (linear time, linear shadow angle, dwell) and the linear wind clock, pure Python
   __init__.py             register/unregister (properties, operators, panels)
   handlers.py             (bpy) persistent frame_change_post (timelapse or manual/keyframed time; tags the scene while rendering and skips the probe refresh then), load_pre (close the clock dial), load_post (rebuild skies, re-bake star map), undo_post/redo_post (refill a sky table or cloud noise an undo brought back blank) and render_init/complete/cancel (render-state count) handlers, registered once
+  milkyway_download.py    (bpy) background download of the high-res Milky Way (thread + timer), its three operators, stop()
   properties.py           (bpy) SkyScapeSettings on Scene.skyscape, update callbacks, quiet(), found_places; operators.py (bpy) create/remove sky, search, online, paste, map, event, randomize, timelapse; panels.py (bpy) sidebar: Place, Time (+Timelapse), Sky, Advanced (5 sub-panels)
   clockface.py            clock dial geometry: hand angles, dragging, snapping, placement, hit regions, pure Python
   clock_dial.py           (bpy) skyscape.clock_dial: modal operator and gpu/blf draw handler of the dial; close_dial()
@@ -35,7 +38,7 @@ skyscape/                 the extension (zip root for Blender Extensions)
                           seasons.py (equinoxes and solstices),
                           stars.py (catalog loader, sky rotation matrix with precession), milkyway.py (core viewing window)
   geo/                    tz.py (bundled IANA zones, DST resolution, offset labels), cities.py (offline GeoNames search, nearest),
-                          online.py (optional Open-Meteo lookup, OnlineError), coords_text.py (paste parser)
+                          online.py (the only network code: optional Open-Meteo lookup, download_file, OnlineError), coords_text.py (paste parser)
   sky/                    scene_setup.py (bpy: create_sky, remove_sky, find_owned; tag-based ownership), lighting.py (air mass, spectral-band sun irradiance, CCT, kelvin_to_rgb, softness, diffuse share), pure Python
                           world_nodes.py (bpy: build_world: the World itself holds 3 nodes, the rest is in the SkyScape Sky group; world_runtime, atmosphere_params, working_space_xyz_to_rgb (D65 XYZ to the file's working space via the bundled OCIO; prints a SkyScape: line on a fallback), table_is_filled/world_table: sky table lookup group per atmosphere and working space, camera-only sun disc drawn like Cycles (bottom-top ramp, Earth-limb cut), + night mix; per-frame values from runtime attributes), night_nodes.py (bpy: star map bake, Milky Way, moon, planets),
                           cloudnoise.py (the tileable 1024x1024 cloud noise, and the pre-warped copy for shadows; same spread as Blender's Noise Texture; pure, no bpy)
@@ -46,6 +49,7 @@ skyscape/                 the extension (zip root for Blender Extensions)
                           probe_refresh.py (throttled world light-probe refresh: should_refresh pure, note_sun with one bpy.app.timers callback per world)
                           night_math.py (night factor, star brightness and colour, pure), nodebuilder.py (tagged node helper)
                           driver.py (bpy: settings to sky: moment_utc (manual time), current_moment (the ONLY source of "now": timelapse frame or manual time), compute_frame, update_sky_time, build_sky, events, timelapse_spec, readouts)
+                          milkyway_map.py (bpy: where the downloaded map is kept, convert() to EXR DWAA, apply_map() picks converted, packed or bundled map)
                           cloudmodel.py (Sky Condition to layers, seeded, locks, effective_cloud_cover), pure Python
                           skymodel.py (numpy port of Blender 5.1's Nishita sky, both types: sky_radiance, sun_disc_edges, sun_disc_radiance; colours in AtmosphereParams.xyz_to_rgb, the working space; pure, no bpy)
                           skytable.py (the sky table: 8x8 tiles of 256x128 ln-radiance per sun elevation -12..90, faded by a fixed rate per degree below -12 (below_fade_per_deg), build_table, lookup = the shader's reference (times the table alpha: a blank table reads black), table_key incl. the working-space matrix, version 3; pure, no bpy)

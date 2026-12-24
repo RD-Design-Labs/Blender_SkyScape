@@ -78,6 +78,13 @@ def refresh_structure(settings, _context=None) -> None:
         driver.refresh_sky(handle, settings)
 
 
+def refresh_milky_way(settings, _context=None) -> None:
+    """Update callback of the Milky Way settings. Converts the downloaded map when this copy is new (about 3 seconds)."""
+    handle = None if _quiet_depth else _handle_for(settings)
+    if handle is not None:
+        driver.show_milky_way(handle, settings)
+
+
 def _city_enum_items(_self, _context):
     global _city_items
     if not found_places:
@@ -193,6 +200,18 @@ class SkyScapeSettings(PropertyGroup):
     sun_color_k: FloatProperty(name="Colour temperature", description="Kelvin", default=5800.0, min=1000.0, max=12000.0, precision=0, update=refresh_time)
     use_sun_angle: BoolProperty(name="Override softness", default=False, update=refresh_time)
     sun_angle_deg: FloatProperty(name="Softness", description="Angular diameter of the sun in degrees: larger is softer shadows", default=0.53, min=0.0, max=60.0, precision=2, update=refresh_time)
+
+    # ---- advanced: moon and night
+    milky_way_size: EnumProperty(
+        name="Size", description="Size of the downloaded Milky Way map in this sky. Smaller saves graphics memory",
+        items=[("8K", "8K", "8192 x 4096: about 256 MB of graphics memory"), ("4K", "4K", "4096 x 2048: about 64 MB of graphics memory"), ("2K", "2K", "2048 x 1024: about 16 MB of graphics memory")],
+        default="8K", update=refresh_milky_way,
+    )
+    milky_way_compression: EnumProperty(
+        name="Compression", description="How strongly the Milky Way map is compressed in your .blend file. It does not change graphics memory",
+        items=[("LIGHT", "Light", "Best quality: about 44 MB at 8K"), ("BALANCED", "Balanced", "About 20 MB at 8K"), ("STRONG", "Strong", "Smallest: about 14 MB at 8K")],
+        default="BALANCED", update=refresh_milky_way,
+    )
 
     # ---- advanced: north and scene
     north_offset_deg: FloatProperty(name="North offset", description="How far true north is turned clockwise (seen from above) from the scene's +Y axis", default=0.0, min=-360.0, max=360.0, update=refresh_time)

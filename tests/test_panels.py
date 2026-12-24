@@ -160,3 +160,14 @@ def test_calendar_grid_lists_the_month_and_marks_the_day(ui_scene):
     assert [d for d, _ in days] == [str(n) for n in range(1, 30)]
     assert [d for d, on in days if on] == ["29"]
     assert "February 2028" in layout.labels
+
+
+def test_moon_and_night_offers_the_download_then_its_settings(ui_scene, monkeypatch):
+    from skyscape.sky import milkyway_map
+
+    before = _drawn(panels.SKYSCAPE_PT_moon_night)
+    assert "skyscape.download_milky_way" in before.owners and "milky_way_size" not in before.props
+    monkeypatch.setattr(milkyway_map, "has_source", lambda: True)
+    after = _drawn(panels.SKYSCAPE_PT_moon_night)
+    assert "skyscape.download_milky_way" not in after.owners
+    assert {"milky_way_size", "milky_way_compression"} <= set(after.props) and "skyscape.remove_milky_way" in after.owners

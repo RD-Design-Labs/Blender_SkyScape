@@ -3,6 +3,20 @@
 Tagged entries for Blender and tooling surprises. grep by symptom or `[tag]`. Newest first.
 Format: `## [tag] Short title (YYYY-MM-DD)` then what happened, why, and what to do instead.
 
+## [exr-dwaa] Storing a big HDR map small, and which writer works in Blender 5.0 (2026-12-23)
+NASA's 8192x4096 half-float Milky Way (137 MB) as DWAA EXR: quality 90 is 43.6 MB (2.9% RMS error), 60 is 20.4 MB (9.2%), 30 is 14.2 MB (14.3%),
+each about 2 to 5 s through `image.save_render(path, scene=scene)` with the scene's `image_settings`. WebP at quality 95 is 8 bit and took 61 s.
+Blender bundles OpenImageIO, which can do this in a thread in 5.1 to 5.3, but the same code wrote nothing in 5.0.1 (cause not found), so SkyScape
+uses Blender's own saver on the main thread.
+
+## [pixels-working-space] `image.pixels` is in the file's working space (2026-12-23)
+In an ACEScg file, `pixels` of a float image marked Linear Rec.709 returns ACEScg numbers, and saving through a scene converts too. To copy numbers
+unchanged, set the image to Non-Color first. `bpy.data.colorspace.working_space` is read-only; `bpy.ops.wm.set_working_color_space` changes it.
+
+## [extension-user-folder] `extension_path_user` needs an extension package (2026-12-23)
+`bpy.utils.extension_path_user(package)` raises `ValueError` unless the package is `bl_ext.<repo>.<id>`, so it fails in tests that import the
+checkout as plain `skyscape`. With the repo linked in as an extension it gives a folder outside the repo, one per Blender version.
+
 ## [solar-events] How the daily events are defined, and what they were checked against (2026-12-11)
 Every event is the sun's CENTRE crossing a fixed elevation (sunrise/sunset -0.833, civil -6, nautical -12, astronomical -18,
 blue hour -8 to -4, golden hour -4 to +6). Morning events are searched between the preceding solar midnight and solar noon,

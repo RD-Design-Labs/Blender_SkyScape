@@ -4,11 +4,16 @@
 - Fixed: changing a setting while the timelapse was on showed the manual time (often mid-day) until the next frame change. The sky
   now always shows the current frame's time, and timelapse settings take effect at once.
 - Fixed: the Sky Condition slider did nothing while Condition or Layers was locked.
-- New: a clock dial over the viewport. Drag its hands and the sky follows. Solar mode has a plain slider instead.
+- New: a clock dial over the viewport. Drag its hands and the sky follows.
 - New: one date button with a month calendar. The exact date and time fields are still there to type or keyframe.
 - Changed: Randomize also picks a Sky Condition unless Condition or Layers is locked, and the panel shows the sky's current wind,
   visibility and haze.
 - Changed: a shorter Place panel, with coordinates, elevation and time zone under Manual; lock buttons show open or closed locks.
+- Changed: solar time is gone. One Time button shows the time and opens the clock; a file saved in Solar mode keeps its moment.
+- Changed: Timelapse is a button. It turns Time into Start Time and End Time, each with its own clock. An End Time before the Start Time is
+  the next day. Seven span presets fill in both times. A timelapse lasts 24 hours at most; older files are converted when opened.
+- New: Download High-Res Milky Way, under Moon & Night: NASA's 8192 x 4096 map (137 MB, once per Blender version), used by every sky from
+  then on. Size and Compression set how much it adds to a .blend file (about 20 MB by default).
 - Clouds hide the sun, moon, stars and Milky Way: an overcast let 5% through, which left the sun shining in front of it. Thin high cloud still veils them.
 
 ## 0.1.1 (2026-12-23)

@@ -9,10 +9,10 @@ import calendar
 import bpy
 from bpy.types import Panel
 
-from . import properties
+from . import milkyway_download, properties
 from .astro.moon import moon_position
 from .astro.timeutil import julian_day
-from .sky import driver
+from .sky import driver, milkyway_map
 from .sky.cloudmodel import okta_label
 from .sky.scene_setup import find_owned, resolve_user_scene
 
@@ -120,8 +120,8 @@ class SKYSCAPE_PT_time(_Base, Panel):
             box = layout.box()
             box.prop(s, "tl_pacing", text="Pacing")
             row = box.row(align=True)
-            row.prop(s, "tl_frame_start")
-            row.prop(s, "tl_frame_end")
+            row.prop(s, "tl_frame_start", text="Frames")
+            row.prop(s, "tl_frame_end", text="to")
             box.operator("skyscape.bake_timelapse")
             if moment.timelapse:
                 local = moment.utc.astimezone(driver.zone(s))
@@ -308,6 +308,27 @@ class SKYSCAPE_PT_moon_night(_Base, Panel):
         row = layout.row()
         row.enabled = not s.tl_enabled
         row.operator_menu_enum("skyscape.apply_event", "event", text="Jump to Event...")
+        _milky_way_box(layout.box(), s)
+
+
+def _milky_way_box(box, s) -> None:
+    if milkyway_download.running():
+        row = box.row(align=True)
+        done = milkyway_download.progress()
+        row.progress(factor=done, text=f"Downloading Milky Way {done:.0%}")
+        row.operator("skyscape.cancel_milky_way", text="", icon="X")
+        return
+    if milkyway_map.has_source():
+        box.label(text="High-res Milky Way")
+        for name, label in (("milky_way_size", "Size"), ("milky_way_compression", "Compression")):
+            split = box.split(factor=0.48)
+            split.label(text=label)
+            split.prop(s, name, text="")
+        box.operator("skyscape.remove_milky_way", icon="TRASH")
+        return
+    box.operator("skyscape.download_milky_way", icon="IMPORT")
+    if milkyway_download.error():
+        box.label(text=milkyway_download.error(), icon="ERROR")
 
 
 class SKYSCAPE_PT_north_scene(_Base, Panel):

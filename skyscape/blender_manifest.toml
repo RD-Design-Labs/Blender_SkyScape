@@ -15,10 +15,10 @@ blender_version_min = "5.0.0"
 license = ["SPDX:GPL-3.0-or-later"]
 copyright = ["2026 RDdesignlabs"]
 
-# Used only by the optional online city lookup (skyscape/geo/online.py). Never declare a permission
+# Used only by the optional city lookup and Milky Way download (skyscape/geo/online.py). Never declare a permission
 # the code does not use; the reason must be 64 characters or fewer.
 [permissions]
-network = "Optional city lookup by name"
+network = "Optional city lookup and Milky Way map download"
 clipboard = "Paste coordinates from the clipboard"
 
 [build]

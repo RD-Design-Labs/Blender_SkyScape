@@ -1,4 +1,5 @@
-"""Optional online place lookup (Open-Meteo geocoding). The add-on is fully usable without it.
+"""All of SkyScape's network use: the place lookup (Open-Meteo geocoding) and ``download_file`` for the Milky Way map. Both
+run only when the user asks; the add-on is fully usable without them.
 
 Privacy: a request carries only what the user typed (a place name) or the coordinates being looked up. The User-Agent
 is generic and no identifier, account or other setting is sent. Every failure becomes an :class:`OnlineError` with a
@@ -9,6 +10,7 @@ The transport is injectable (``Transport = Callable[[str], bytes]``) so tests ne
 
 import http.client
 import json
+import os
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -24,6 +26,9 @@ TIMEOUT_SECONDS = 5
 USER_AGENT = "SkyScape-Blender-Addon"
 _MAX_RESPONSE_BYTES = 1_000_000
 _MAX_QUERY_CHARS = 100
+_MAX_DOWNLOAD_BYTES = 200_000_000
+_CHUNK_BYTES = 1 << 18
+_DOWNLOAD_TIMEOUT_SECONDS = 30  # without a byte arriving
 
 
 class OnlineError(Exception):
@@ -106,3 +111,40 @@ def lookup_elevation_tz(lat_deg: float, lon_deg: float, transport: Transport = d
     if elevation is None or not isinstance(zone, str):
         return None
     return elevation, zone
+
+
+def download_file(
+    url: str, path: str, progress: Callable[[int, int], None], cancelled: Callable[[], bool], opener: Callable = urllib.request.urlopen
+) -> bool:
+    """Fetch ``url`` (https only) into ``path``, reporting ``progress(bytes so far, bytes in all)``. False when ``cancelled()``.
+
+    Raises :class:`OnlineError` for anything else that goes wrong. A file that did not arrive whole is deleted."""
+    if not url.lower().startswith("https://"):
+        raise OnlineError("Refusing a non-https address.")
+    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    done = False
+    try:
+        with opener(request, timeout=_DOWNLOAD_TIMEOUT_SECONDS) as response:
+            if not response.geturl().lower().startswith("https://"):
+                raise OnlineError("Refusing a non-https address.")
+            total = int(response.headers.get("Content-Length") or 0)
+            if not 0 < total <= _MAX_DOWNLOAD_BYTES:
+                raise OnlineError("The server did not offer the expected file.")
+            got = 0
+            with open(path, "wb") as out:
+                while got < total:
+                    if cancelled():
+                        return False
+                    piece = response.read(_CHUNK_BYTES)
+                    if not piece:
+                        raise OnlineError("The connection was lost before the download finished. Try again.")
+                    out.write(piece)
+                    got += len(piece)
+                    progress(got, total)
+        done = True
+        return True
+    except (OSError, ValueError, http.client.HTTPException) as exc:  # URLError and a timeout are OSErrors, as is a full disk
+        raise OnlineError("The download failed. Check your internet connection and free disk space, then try again.") from exc
+    finally:
+        if not done and os.path.exists(path):
+            os.remove(path)
