@@ -107,7 +107,7 @@ def calendar_popup():
 
 def timelapse():
     s = bpy.context.scene.skyscape
-    s.tl_preset, s.tl_start_hour, s.tl_end_hour, s.tl_pacing = "custom", 4.6, 22.0, "linear_time"  # frame 1 is before sunrise
+    s.hour12, s.minute, s.meridiem, s.tl_end_minutes, s.tl_pacing = 4, 36, "AM", 1320, "linear_time"  # frame 1 is before sunrise
     with bpy.context.temp_override(window=window, area=area, region=region):
         bpy.ops.skyscape.bake_timelapse()
     bpy.context.scene.frame_set(1)

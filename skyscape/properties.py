@@ -108,14 +108,41 @@ def _on_city_chosen(self, _context):
     apply_city(self, city)
 
 
-def _get_solar_hours(self) -> float:
-    return driver.clock_hours(self)
+def _on_timelapse_toggled(settings, _context) -> None:
+    settings.time_layout = 1  # turned on in this version: there is no older span to convert (driver.migrate_time)
+    refresh_time(settings)
 
 
-def _set_solar_hours(self, value: float) -> None:
-    with quiet():
-        driver.set_clock_minutes(self, min(round(value * 60.0), 1439))
-    refresh_time(self)
+def _set_end(settings, hour: int, minute: int) -> None:
+    settings.tl_end_minutes = hour * 60 + minute
+
+
+def _end_hour(settings) -> int:
+    return settings.tl_end_minutes // 60
+
+
+def _get_end_hour12(self) -> int:
+    return _end_hour(self) % 12 or 12
+
+
+def _set_end_hour12(self, value: int) -> None:
+    _set_end(self, value % 12 + _end_hour(self) // 12 * 12, self.tl_end_minutes % 60)
+
+
+def _get_end_minute(self) -> int:
+    return self.tl_end_minutes % 60
+
+
+def _set_end_minute(self, value: int) -> None:
+    _set_end(self, _end_hour(self), value)
+
+
+def _get_end_meridiem(self) -> int:
+    return _end_hour(self) // 12
+
+
+def _set_end_meridiem(self, value: int) -> None:
+    _set_end(self, _end_hour(self) % 12 + 12 * value, self.tl_end_minutes % 60)
 
 
 class SkyScapeSettings(PropertyGroup):
@@ -136,18 +163,6 @@ class SkyScapeSettings(PropertyGroup):
     hour12: IntProperty(name="Hour", default=12, min=1, max=12, update=refresh_time)
     minute: IntProperty(name="Minute", default=0, min=0, max=59, update=refresh_time)
     meridiem: EnumProperty(name="AM/PM", items=[("AM", "AM", ""), ("PM", "PM", "")], default="PM", update=refresh_time)
-    time_mode: EnumProperty(
-        name="Time mode",
-        items=[("clock", "Clock", "Local clock time, with daylight saving"), ("solar", "Solar", "Solar time at the place's longitude: noon is when the sun is highest")],
-        default="clock", update=refresh_time,
-    )
-
-    # The Solar mode slider: the hour, minute and AM/PM fields as one number. Those three are what is stored and keyframed.
-    solar_hours: FloatProperty(
-        name="Solar time", description="Hours of solar time: 12 is when the sun is highest", min=0.0, max=24.0, precision=2,
-        options=set(), get=_get_solar_hours, set=_set_solar_hours,
-    )
-
     # ---- sky
     condition: FloatProperty(name="Sky Condition", description="0 clear to 1 overcast", default=0.35, min=0.0, max=1.0, subtype="FACTOR", update=refresh_state)
     seed: IntProperty(name="Seed", description="Varies the weather-like details: cloud pattern, layers, wind and haze. Never the astronomy", default=1, min=0, max=2**31 - 1, update=refresh_state)
@@ -189,14 +204,12 @@ class SkyScapeSettings(PropertyGroup):
     )
 
     # ---- timelapse
-    tl_enabled: BoolProperty(name="Timelapse", description="Drive the time from the frame range instead of the manual time", default=False, update=refresh_time)
-    tl_preset: EnumProperty(
-        name="Span",
-        items=[("sunrise_to_sunset", "Sunrise to sunset", ""), ("dusk_to_dawn", "Dusk to dawn", "From sunset to the next sunrise"), ("custom", "Custom hours", "Local hours of the chosen date")],
-        default="sunrise_to_sunset", update=refresh_time,
-    )
-    tl_start_hour: FloatProperty(name="Start hour", description="Local hour of day", default=6.0, min=0.0, max=48.0, update=refresh_time)
-    tl_end_hour: FloatProperty(name="End hour", description="Local hour of day; past 24 runs into the next day", default=20.0, min=0.0, max=72.0, update=refresh_time)
+    tl_enabled: BoolProperty(name="Timelapse", description="Drive the time from the frame range instead of the manual time", default=False, update=_on_timelapse_toggled)
+    tl_end_minutes: IntProperty(name="End Time", description="Minutes after midnight. Earlier than the start is the next day, the same is 24 hours", default=1200, min=0, max=1439, update=refresh_time)
+    # The End Time as typed fields; ``tl_end_minutes`` is what is stored and keyframed.
+    end_hour12: IntProperty(name="End hour", min=1, max=12, options=set(), get=_get_end_hour12, set=_set_end_hour12)
+    end_minute: IntProperty(name="End minute", min=0, max=59, options=set(), get=_get_end_minute, set=_set_end_minute)
+    end_meridiem: EnumProperty(name="End AM/PM", items=[("AM", "AM", ""), ("PM", "PM", "")], options=set(), get=_get_end_meridiem, set=_set_end_meridiem)
     tl_pacing: EnumProperty(
         name="Pacing",
         items=[
@@ -208,6 +221,16 @@ class SkyScapeSettings(PropertyGroup):
     )
     tl_frame_start: IntProperty(name="First frame", default=1, min=0, update=refresh_time)
     tl_frame_end: IntProperty(name="Last frame", default=250, min=1, update=refresh_time)
+
+    # ---- settings of files saved before 2026-12-23, read once by ``driver.migrate_time``
+    time_mode: EnumProperty(items=[("clock", "Clock", ""), ("solar", "Solar", "")], default="clock", options={"HIDDEN"})
+    tl_preset: EnumProperty(
+        items=[("sunrise_to_sunset", "Sunrise to sunset", ""), ("dusk_to_dawn", "Dusk to dawn", ""), ("custom", "Custom hours", "")],
+        default="sunrise_to_sunset", options={"HIDDEN"},
+    )
+    tl_start_hour: FloatProperty(default=6.0, min=0.0, max=48.0, options={"HIDDEN"})
+    tl_end_hour: FloatProperty(default=20.0, min=0.0, max=72.0, options={"HIDDEN"})
+    time_layout: IntProperty(default=0, options={"HIDDEN"})  # 1: a timelapse runs from the time to ``tl_end_minutes``
 
 
 

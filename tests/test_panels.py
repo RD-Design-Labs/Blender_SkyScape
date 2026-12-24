@@ -24,12 +24,7 @@ def test_advanced_panel_is_closed_by_default():
 
 def test_main_panel_shows_only_place_time_sky():
     assert _children("SKYSCAPE_PT_main") == {"SKYSCAPE_PT_place", "SKYSCAPE_PT_time", "SKYSCAPE_PT_sky", "SKYSCAPE_PT_advanced"}
-    assert {c.bl_idname for c in panels.CLASSES if not hasattr(c, "bl_parent_id")} == {"SKYSCAPE_PT_main", "SKYSCAPE_PT_calendar", "SKYSCAPE_PT_exact_time"}  # the last two are popups
-
-
-def test_timelapse_is_a_collapsed_sub_panel_of_time():
-    assert panels.SKYSCAPE_PT_timelapse.bl_parent_id == "SKYSCAPE_PT_time"
-    assert "DEFAULT_CLOSED" in panels.SKYSCAPE_PT_timelapse.bl_options
+    assert {c.bl_idname for c in panels.CLASSES if not hasattr(c, "bl_parent_id")} == {"SKYSCAPE_PT_main", "SKYSCAPE_PT_calendar", "SKYSCAPE_PT_exact_time", "SKYSCAPE_PT_exact_end"}  # all but the first are popups
 
 
 def test_every_panel_lives_in_the_skyscape_sidebar_tab():
@@ -47,6 +42,7 @@ class FakeLayout:
         self.owners = parent.owners if parent else {}  # property or operator name to the layout it was drawn in
         self.operators = parent.operators if parent else []  # (idname, text, depress, properties)
         self.labels = parent.labels if parent else []
+        self.menus = parent.menus if parent else []
 
     def prop(self, _data, name, **kw):
         self.props.append(name)
@@ -58,6 +54,10 @@ class FakeLayout:
         self.operators.append((idname, text, depress, properties))
         self.owners[idname] = self
         return properties
+
+    def operator_menu_enum(self, idname, _prop, **_kw):
+        self.menus.append(idname)
+        self.owners[idname] = self
 
     def label(self, text="", **_kw):
         self.labels.append(text)
@@ -112,13 +112,34 @@ def test_manual_place_fields_live_in_a_collapsed_sub_panel(ui_scene):
     assert not fields & set(place.props) and set(inside.props) == fields
 
 
-def test_the_clock_shows_only_in_clock_mode(ui_scene):
+TIMELAPSE_ONLY = {"tl_pacing", "tl_frame_start", "tl_frame_end"}
+
+
+def test_without_a_timelapse_there_is_one_time_button(ui_scene):
+    layout = _drawn(panels.SKYSCAPE_PT_time)
+    clocks = [(text, props.target) for idname, text, _d, props in layout.operators if idname == "skyscape.clock_dial"]
+    assert clocks == [("Time: 12:00 PM", "START")]
+    assert layout.menus == ["skyscape.apply_event"]
+    assert "tl_enabled" in layout.props and not TIMELAPSE_ONLY & set(layout.props)
+
+
+def test_a_timelapse_adds_the_end_time_and_its_settings(ui_scene):
     s = ui_scene.skyscape
-    clock = _drawn(panels.SKYSCAPE_PT_time)
-    assert ("skyscape.clock_dial", "12:00 PM") in [o[:2] for o in clock.operators] and "solar_hours" not in clock.props
-    s.time_mode = "solar"
-    solar = _drawn(panels.SKYSCAPE_PT_time)
-    assert "skyscape.clock_dial" not in solar.owners and "solar_hours" in solar.props
+    s.hour12, s.minute, s.meridiem, s.tl_pacing = 5, 30, "AM", "linear_time"
+    s.tl_enabled = True
+    ui_scene.frame_set(1)
+    layout = _drawn(panels.SKYSCAPE_PT_time)
+    clocks = [(text, props.target) for idname, text, _d, props in layout.operators if idname == "skyscape.clock_dial"]
+    assert clocks == [("Start Time: 5:30 AM", "START"), ("End Time: 8:00 PM", "END")]
+    assert layout.menus == ["skyscape.apply_span"]
+    assert set(layout.props) >= TIMELAPSE_ONLY and "skyscape.bake_timelapse" in layout.owners
+    assert "Frame 1: Jun 21, 2026, 5:30 AM" in layout.labels
+
+
+def test_a_reversed_frame_range_is_explained(ui_scene):
+    s = ui_scene.skyscape
+    s.tl_enabled, s.tl_frame_start, s.tl_frame_end = True, 100, 50
+    assert any("Last frame" in text for text in _drawn(panels.SKYSCAPE_PT_time).labels)
 
 
 def test_the_date_is_one_button_that_opens_the_calendar(ui_scene):
@@ -128,6 +149,7 @@ def test_the_date_is_one_button_that_opens_the_calendar(ui_scene):
     assert not {"year", "month", "day", "hour12", "minute", "meridiem"} & set(layout.props)
     assert {"year", "month", "day"} <= set(_drawn(panels.SKYSCAPE_PT_calendar).props)  # still there to type or keyframe
     assert set(_drawn(panels.SKYSCAPE_PT_exact_time).props) == {"hour12", "minute", "meridiem"}
+    assert set(_drawn(panels.SKYSCAPE_PT_exact_end).props) == {"end_hour12", "end_minute", "end_meridiem"}
 
 
 def test_calendar_grid_lists_the_month_and_marks_the_day(ui_scene):
@@ -138,23 +160,3 @@ def test_calendar_grid_lists_the_month_and_marks_the_day(ui_scene):
     assert [d for d, _ in days] == [str(n) for n in range(1, 30)]
     assert [d for d, on in days if on] == ["29"]
     assert "February 2028" in layout.labels
-
-
-def test_a_timelapse_greys_the_time_not_the_date_and_shows_the_frames_time(ui_scene):
-    s = ui_scene.skyscape
-    s.tl_preset, s.tl_start_hour, s.tl_end_hour, s.tl_pacing = "custom", 5.5, 20.0, "linear_time"
-    s.tl_enabled = True
-    ui_scene.frame_set(1)
-    layout = _drawn(panels.SKYSCAPE_PT_time)
-    assert not layout.owners["skyscape.clock_dial"].usable() and not layout.owners["time_mode"].usable()
-    assert layout.usable() and any(text == "Jun 21, 2026" for _i, text, _d, _p in layout.operators)
-    assert "Frame 1: Jun 21, 2026, 5:30 AM" in layout.labels
-
-
-def test_a_timelapse_that_does_not_occur_leaves_the_manual_time_usable(ui_scene):
-    s = ui_scene.skyscape
-    s.latitude_deg, s.longitude_deg, s.timezone = 78.2232, 15.6267, "Arctic/Longyearbyen"
-    s.tl_enabled = True
-    layout = _drawn(panels.SKYSCAPE_PT_time)
-    assert layout.owners["skyscape.clock_dial"].usable()
-    assert any("does not occur" in text for text in layout.labels)

@@ -101,6 +101,7 @@ def run_timelapse(tier: str) -> list[float]:
     settings.quality = tier
     settings.condition = 0.5
     settings.tl_frame_start, settings.tl_frame_end = 1, 250
+    bpy.ops.skyscape.apply_span(span="sunrise_to_sunset")
     bpy.ops.skyscape.create_sky()
     settings.tl_enabled = True
     times = _time_steps(lambda n: sc.frame_set(60 + n))

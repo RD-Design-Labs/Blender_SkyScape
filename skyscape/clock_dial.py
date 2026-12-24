@@ -13,6 +13,7 @@ import blf
 import bpy
 import gpu
 from bpy.app.handlers import persistent
+from bpy.props import EnumProperty
 from bpy.types import Operator, SpaceView3D
 from gpu_extras.batch import batch_for_shader
 
@@ -40,6 +41,7 @@ class _Dial:
     y: float  # where it was opened
     original: int  # the time to go back to on Esc
     draw_handle: object
+    target: str = "START"  # the time it sets: "START" (the time) or "END" (the timelapse's End Time)
     hand: str = ""  # the hand being dragged
     angle_deg: float = 0.0  # pointer angle at the last drag event
     minutes: float = 0.0  # unsnapped time while dragging
@@ -70,15 +72,22 @@ def _settings(context):
     return resolve_user_scene(context).skyscape
 
 
+def _read(settings, target: str) -> int:
+    return settings.tl_end_minutes if target == "END" else round(driver.clock_hours(settings) * 60)
+
+
 def _minutes(settings) -> int:
-    return round(driver.clock_hours(settings) * 60)
+    return _read(settings, _dial.target if _dial is not None else "START")
 
 
 def _write(settings, minutes: int) -> None:
     if minutes == _minutes(settings):
         return
     with properties.quiet():
-        driver.set_clock_minutes(settings, minutes)
+        if _dial.target == "END":
+            settings.tl_end_minutes = minutes
+        else:
+            driver.set_clock_minutes(settings, minutes)
     properties.refresh_time(settings)
 
 
@@ -104,8 +113,9 @@ def _layout(context, area, region) -> DialLayout:
     return DialLayout.fit(region.width, region.height, inset, _dial.y, system.ui_scale)
 
 
-def open_dial(context, mouse_y: float) -> bool:
-    """Show the dial in the context's viewport, level with ``mouse_y`` (window pixels). False without a viewport."""
+def open_dial(context, mouse_y: float, target: str = "START") -> bool:
+    """Show the dial for ``target`` in the context's viewport, level with ``mouse_y`` (window pixels). False without a
+    viewport."""
     global _dial
     close_dial()
     area = context.area
@@ -113,7 +123,7 @@ def open_dial(context, mouse_y: float) -> bool:
     if region is None:
         return False
     handle = SpaceView3D.draw_handler_add(_draw, (), "WINDOW", "POST_PIXEL")
-    _dial = _Dial(region.as_pointer(), mouse_y - region.y, _minutes(_settings(context)), handle)
+    _dial = _Dial(region.as_pointer(), mouse_y - region.y, _read(_settings(context), target), handle, target)
     area.tag_redraw()
     return True
 
@@ -172,8 +182,10 @@ class SKYSCAPE_OT_clock_dial(Operator):
     bl_description = "Set the time on a clock: drag a hand (Ctrl for 5-minute steps). Enter or a click outside keeps the time, Esc goes back"
     bl_options = {"UNDO"}
 
+    target: EnumProperty(items=[("START", "Time", ""), ("END", "End Time", "")], options={"HIDDEN", "SKIP_SAVE"})
+
     def invoke(self, context, event):
-        if not open_dial(context, event.mouse_y):
+        if not open_dial(context, event.mouse_y, self.target):
             self.report({"WARNING"}, "Open the clock from a 3D Viewport.")
             return {"CANCELLED"}
         context.window_manager.modal_handler_add(self)
@@ -190,10 +202,10 @@ class SKYSCAPE_OT_clock_dial(Operator):
             return {"RUNNING_MODAL"}
         if result == "pass":
             return {"PASS_THROUGH"}
+        changed = result == "keep" and _read(_settings(context), self.target) != original
         close_dial()
         for area in context.window.screen.areas:
             area.tag_redraw()
-        changed = result == "keep" and _minutes(_settings(context)) != original
         return {"FINISHED"} if changed else {"CANCELLED"}  # FINISHED adds the one undo step
 
     def cancel(self, _context):
@@ -271,7 +283,7 @@ def _draw() -> None:
     try:
         _box(layout.bounds, 0.1 * r, (*panel[:3], 1.0), edge)
         x0, y0, x1, y1 = layout.button("close")
-        _text(driver.clock_text(driver.local_naive(settings)), layout.cx, (y0 + y1) / 2, 0.22 * r, text)
+        _text(driver.minutes_text(minutes), layout.cx, (y0 + y1) / 2, 0.22 * r, text)
         inset = (x1 - x0) * 0.3
         _lines([(x0 + inset, y0 + inset), (x1 - inset, y1 - inset), (x0 + inset, y1 - inset), (x1 - inset, y0 + inset)], text, max(0.02 * r, 1.5))
 

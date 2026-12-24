@@ -181,8 +181,28 @@ class SKYSCAPE_OT_apply_event(Operator):
             self.report({"WARNING"}, driver.no_event_message(settings, self.event))
             return {"CANCELLED"}
         with properties.quiet():
-            settings.time_mode = "clock"
             driver.set_local_time(settings, when)
+        properties.refresh_time(settings)
+        return {"FINISHED"}
+
+
+class SKYSCAPE_OT_apply_span(Operator):
+    bl_idname = "skyscape.apply_span"
+    bl_label = "Set Start and End Time"
+    bl_description = "Set the Start Time and End Time of the timelapse for this date and place. Choose it again after changing either"
+    bl_options = {"REGISTER", "UNDO"}
+
+    span: EnumProperty(name="Span", items=list(driver.SPAN_ITEMS))
+
+    def execute(self, context):
+        settings = _settings(context)
+        times = driver.span_times(settings, self.span)
+        if times is None:
+            label = next(item[1] for item in driver.SPAN_ITEMS if item[0] == self.span)
+            self.report({"WARNING"}, f"{label} does not occur at this place on this date. Pick another span or date.")
+            return {"CANCELLED"}
+        with properties.quiet():
+            driver.set_span(settings, *times)
         properties.refresh_time(settings)
         return {"FINISHED"}
 
@@ -254,15 +274,15 @@ class SKYSCAPE_OT_randomize(Operator):
 
 class SKYSCAPE_OT_bake_timelapse(Operator):
     bl_idname = "skyscape.bake_timelapse"
-    bl_label = "Set Up Timelapse"
-    bl_description = "Map the chosen span onto the frame range and turn the timelapse on"
+    bl_label = "Match Scene Range"
+    bl_description = "Set the scene's start and end frame to the timelapse's first and last frame"
     bl_options = {"REGISTER", "UNDO"}
 
     def execute(self, context):
         settings = _settings(context)
         spec = driver.timelapse_spec(settings, settings.tl_frame_start, settings.tl_frame_end)
         if spec is None:
-            self.report({"WARNING"}, "The start or end of that span does not occur at this place on this date. Pick another span or date.")
+            self.report({"WARNING"}, "The last frame must come after the first.")
             return {"CANCELLED"}
         scene = context.scene
         scene.frame_start, scene.frame_end = spec.frame_start, spec.frame_end
@@ -280,6 +300,7 @@ CLASSES = (
     SKYSCAPE_OT_paste_coordinates,
     SKYSCAPE_OT_open_map,
     SKYSCAPE_OT_apply_event,
+    SKYSCAPE_OT_apply_span,
     SKYSCAPE_OT_set_date,
     SKYSCAPE_OT_shift_month,
     SKYSCAPE_OT_set_today,

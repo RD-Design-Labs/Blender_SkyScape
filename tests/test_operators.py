@@ -191,9 +191,9 @@ def test_bake_timelapse_sets_the_frame_range(ui_scene):
     assert (ui_scene.frame_start, ui_scene.frame_end, s.tl_enabled) == (10, 130, True)
 
 
-def test_bake_timelapse_reports_a_span_that_does_not_occur(ui_scene):
+def test_bake_timelapse_reports_a_reversed_frame_range(ui_scene):
     s = ui_scene.skyscape
-    _set_place(s, 78.2232, 15.6267, "Arctic/Longyearbyen")
+    s.tl_frame_start, s.tl_frame_end = 100, 50
     assert bpy.ops.skyscape.bake_timelapse() == {"CANCELLED"}
     assert s.tl_enabled is False
 
@@ -246,13 +246,19 @@ def test_shift_month_and_today(ui_scene):
     assert abs((driver.settings_date(s) - datetime.now(UTC).date()).days) <= 1
 
 
-def test_solar_slider_is_the_same_time_as_the_fields(ui_scene):
+def test_apply_span_sets_both_times_and_reports_a_missing_event(ui_scene):
     s = ui_scene.skyscape
-    s.time_mode = "solar"
-    bpy.ops.skyscape.create_sky()
-    before = tuple(ui_scene["skyscape_rt_sun_direction"])
-    s.solar_hours = 13.5
-    assert (s.hour12, s.minute, s.meridiem) == (1, 30, "PM") and s.solar_hours == pytest.approx(13.5)
-    assert tuple(ui_scene["skyscape_rt_sun_direction"]) != before
-    s.solar_hours = 24.0
-    assert (s.hour12, s.minute, s.meridiem) == (11, 59, "PM")  # the end of the chosen day, not the next one
+    s.tl_enabled = True
+    assert bpy.ops.skyscape.apply_span(span="sunrise_to_sunset") == {"FINISHED"}
+    assert (s.hour12, s.meridiem) == (5, "AM") and 1260 < s.tl_end_minutes < 1280
+    _set_place(s, 78.2232, 15.6267, "Arctic/Longyearbyen")
+    before = (s.hour12, s.minute, s.tl_end_minutes)
+    assert bpy.ops.skyscape.apply_span(span="sunrise_to_sunset") == {"CANCELLED"}
+    assert (s.hour12, s.minute, s.tl_end_minutes) == before
+
+
+def test_the_typed_end_time_fields_are_the_end_time(ui_scene):
+    s = ui_scene.skyscape
+    assert (s.end_hour12, s.end_minute, s.end_meridiem) == (8, 0, "PM")
+    s.end_hour12, s.end_minute, s.end_meridiem = 12, 45, "AM"
+    assert s.tl_end_minutes == 45

@@ -82,6 +82,25 @@ EVENT_ITEMS: tuple[tuple[str, str, str], ...] = (
     ("supermoon", "Next supermoon", "Next full moon closer than 360,000 km"),
 )
 
+# (identifier, label, description) for the Span Presets menu; ``span_times`` resolves each.
+SPAN_ITEMS: tuple[tuple[str, str, str], ...] = (
+    ("sunrise_to_sunset", "Sunrise to sunset", "The whole day of light"),
+    ("dusk_to_dawn", "Dusk to dawn", "From sunset to the next sunrise"),
+    ("full_day", "Full day", "Midnight to midnight"),
+    ("golden_hour_morning", "Golden hour (morning)", "Sun from -4 to +6 degrees, rising"),
+    ("golden_to_blue_evening", "Golden hour into blue hour (evening)", "Sun from +6 to -8 degrees, setting"),
+    ("sunset_to_dark", "Sunset to full dark", "From sunset to the end of astronomical twilight"),
+    ("milky_way_night", "Milky Way night", "While the galactic centre stands in a dark sky"),
+)
+
+# Spans between two fields of the same day's SolarEvents.
+_SOLAR_SPANS = {
+    "sunrise_to_sunset": ("sunrise", "sunset"),
+    "golden_hour_morning": ("golden_hour_morning_start", "golden_hour_morning_end"),
+    "golden_to_blue_evening": ("golden_hour_evening_start", "blue_hour_evening_end"),
+    "sunset_to_dark": ("sunset", "astro_dusk"),
+}
+
 # Events that come straight from a field of SolarEvents.
 _SOLAR_FIELDS = {
     "astro_dawn": "astro_dawn", "nautical_dawn": "nautical_dawn", "blue_hour_morning": "blue_hour_morning_start",
@@ -156,9 +175,7 @@ def local_naive(settings) -> datetime:
 
 
 def moment_utc(settings) -> datetime:
-    """The chosen moment as UTC: clock time in the place's zone, or solar time at the place's longitude."""
-    if settings.time_mode == "solar":
-        return solar_to_utc(settings_date(settings), clock_hours(settings), float(settings.longitude_deg))
+    """The chosen moment as UTC, from clock time in the place's zone."""
     return local_to_utc(local_naive(settings), zone(settings))
 
 
@@ -196,9 +213,13 @@ def current_moment(settings) -> Moment:
     return Moment(utc, simulated_seconds_at_frame(spec, frame), True)
 
 
+def _to_minute(local: datetime) -> datetime:
+    return (local + timedelta(seconds=30)).replace(second=0, microsecond=0)
+
+
 def set_local_time(settings, local: datetime) -> None:
     """Write an aware or naive local datetime into the date and 12-hour time fields (rounded to the minute)."""
-    local = (local + timedelta(seconds=30)).replace(second=0, microsecond=0)
+    local = _to_minute(local)
     settings.year, settings.month, settings.day = local.year, local.month, local.day
     set_clock_minutes(settings, local.hour * 60 + local.minute)
 
@@ -473,24 +494,84 @@ def no_event_message(settings, name: str) -> str:
 
 
 def timelapse_spec(settings, frame_start: int, frame_end: int) -> TimelapseSpec | None:
-    """The timelapse the settings describe over the given frames, or ``None`` if its start or end event does not occur."""
+    """The timelapse over the given frames, from the chosen date and time to the End Time: on the next day when that is
+    earlier, 24 hours later when it is the same. ``None`` when the last frame is not after the first."""
     if int(frame_end) <= int(frame_start):
-        return None  # a reversed or empty frame range has no timelapse
-    tz = zone(settings)
-    day = settings_date(settings)
-    events = solar_events_for(settings)
-    if settings.tl_preset == "sunrise_to_sunset":
-        start, end = events.sunrise, events.sunset
-    elif settings.tl_preset == "dusk_to_dawn":
-        next_day = solar_events(day + timedelta(days=1), float(settings.latitude_deg), float(settings.longitude_deg), tz)
-        start, end = events.sunset, next_day.sunrise
-    else:  # custom: local hours of the chosen date; an end hour past 24 runs into the next day
-        midnight = datetime(day.year, day.month, day.day)
-        start = local_to_utc(midnight + timedelta(hours=float(settings.tl_start_hour)), tz)
-        end = local_to_utc(midnight + timedelta(hours=float(settings.tl_end_hour)), tz)
-    if start is None or end is None or end <= start:
         return None
-    return TimelapseSpec(start.astimezone(UTC), end.astimezone(UTC), int(frame_start), int(frame_end), settings.tl_pacing)
+    tz = zone(settings)
+    start = local_naive(settings)
+    end = start.replace(hour=0, minute=0) + timedelta(minutes=int(settings.tl_end_minutes))
+    if end <= start:
+        end += timedelta(days=1)
+    start_utc, end_utc = local_to_utc(start, tz).astimezone(UTC), local_to_utc(end, tz).astimezone(UTC)
+    if end_utc <= start_utc:
+        return None  # a few minutes across the hour that daylight saving skips
+    return TimelapseSpec(start_utc, end_utc, int(frame_start), int(frame_end), settings.tl_pacing)
+
+
+Span = tuple[datetime, datetime]
+
+
+def _span_on(settings, name: str, day: date) -> Span | None:
+    lat, lon, tz = float(settings.latitude_deg), float(settings.longitude_deg), zone(settings)
+    if name == "full_day":
+        midnight = datetime(day.year, day.month, day.day)
+        start, end = (local_to_utc(m, tz).astimezone(tz) for m in (midnight, midnight + timedelta(days=1)))
+    elif name == "milky_way_night":
+        window = milky_way_core_window(day, lat, lon, tz)
+        start, end = (None, None) if window is None else (window.start.astimezone(tz), window.end.astimezone(tz))
+    elif name == "dusk_to_dawn":
+        start, end = solar_events(day, lat, lon, tz).sunset, solar_events(day + timedelta(days=1), lat, lon, tz).sunrise
+    else:
+        first, last = _SOLAR_SPANS[name]
+        events = solar_events(day, lat, lon, tz)
+        start, end = getattr(events, first), getattr(events, last)
+    if start is None or end is None or end - start < timedelta(minutes=1):
+        return None
+    return start, end
+
+
+def span_times(settings, name: str) -> Span | None:
+    """Aware local start and end of span ``name`` for the chosen date and place, or ``None`` when it does not occur.
+
+    A span of the evening can start after midnight. One that starts on the chosen date is preferred, so that choosing the
+    same span again does not move the date on by a day."""
+    day = settings_date(settings)
+    tonight = _span_on(settings, name, day)
+    if tonight is not None and _to_minute(tonight[0]).date() == day:
+        return tonight
+    before = _span_on(settings, name, day - timedelta(days=1))
+    return before if before is not None and _to_minute(before[0]).date() == day else tonight
+
+
+def set_span(settings, start: datetime, end: datetime) -> None:
+    """Write local datetimes into the date, the time and the End Time (rounded to the minute)."""
+    set_local_time(settings, start)
+    end = _to_minute(end)
+    settings.tl_end_minutes = end.hour * 60 + end.minute
+
+
+def migrate_time(settings) -> None:
+    """Convert the time settings of a file saved before 2026-12-23, where the time could be solar time and a timelapse had
+    a span of its own. Writes nothing when neither was in use."""
+    tz = zone(settings)
+    if settings.time_mode == "solar":
+        utc = solar_to_utc(settings_date(settings), clock_hours(settings), float(settings.longitude_deg))
+        settings.time_mode = "clock"
+        set_local_time(settings, utc.astimezone(tz))
+    if settings.tl_enabled and settings.time_layout < 1:
+        if settings.tl_preset == "custom":
+            day = settings_date(settings)
+            midnight = datetime(day.year, day.month, day.day)
+            span = tuple(midnight + timedelta(hours=float(h)) for h in (settings.tl_start_hour, settings.tl_end_hour))
+            span = span if span[1] > span[0] else None
+        else:
+            span = _span_on(settings, settings.tl_preset, settings_date(settings))
+        if span is None:
+            settings.tl_enabled = False  # it showed the manual time
+        else:
+            set_span(settings, *span)
+        settings.time_layout = 1
 
 
 _timelapse_cache: dict[tuple, TimelapseSpec | None] = {}
@@ -498,13 +579,11 @@ _TIMELAPSE_CACHE_LIMIT = 16
 
 
 def active_timelapse(settings) -> TimelapseSpec | None:
-    """The timelapse that sets the time now, or ``None`` when it is off or its span does not occur here (manual time).
-
-    Cached: finding sunrise and sunset costs far more than a frame update."""
+    """The timelapse that sets the time now, or ``None`` when it is off or its frame range is reversed (manual time)."""
     if not settings.tl_enabled:
         return None
     key = (
-        settings.tl_preset, settings.tl_pacing, settings.tl_start_hour, settings.tl_end_hour, settings.tl_frame_start, settings.tl_frame_end,
+        settings.hour12, settings.minute, settings.meridiem, settings.tl_end_minutes, settings.tl_pacing, settings.tl_frame_start, settings.tl_frame_end,
         settings.year, settings.month, settings.day, settings.latitude_deg, settings.longitude_deg, settings.timezone,
     )
     if key not in _timelapse_cache:
@@ -532,6 +611,11 @@ def place_readout(settings) -> list[str]:
 def clock_text(dt: datetime) -> str:
     """12-hour clock text such as ``6:05 AM``."""
     return dt.strftime("%I:%M %p").lstrip("0")
+
+
+def minutes_text(minutes: int) -> str:
+    """``clock_text`` for whole minutes after midnight."""
+    return clock_text(datetime(2000, 1, 1) + timedelta(minutes=int(minutes)))
 
 
 def date_text(day: date) -> str:

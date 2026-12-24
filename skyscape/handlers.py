@@ -20,7 +20,7 @@ import bpy
 from bpy.app.handlers import persistent
 
 from .clock_dial import close_dial_handler
-from .properties import show_state_values
+from .properties import quiet, show_state_values
 from .sky import driver, probe_refresh
 from .sky.cloud_nodes import forget_noise
 from .sky.night_nodes import forget_star_image
@@ -104,6 +104,11 @@ def load_post_handler(_filepath=None) -> None:
         settings = getattr(scene, "skyscape", None)
         if settings is None or is_owned(scene):
             continue
+        try:
+            with quiet():
+                driver.migrate_time(settings)
+        except Exception as exc:  # a linked scene cannot be written
+            _report_once(scene, exc)
         handle = find_owned(_context_for(scene))
         if handle is not None:
             try:

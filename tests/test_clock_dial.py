@@ -139,3 +139,14 @@ def test_dial_stays_clear_of_an_overlapping_sidebar(view):
     assert 900 < _layout(view).bounds[2] <= 1000  # the 300 px sidebar covers the right of the 1300 px region
     view.preferences.system.use_region_overlap = False
     assert 1200 < _layout(view).bounds[2] <= 1300
+
+
+def test_the_end_time_dial_moves_only_the_end_time(view):
+    s = view.scene.skyscape
+    s.tl_enabled = True
+    clock_dial.close_dial()
+    assert clock_dial.open_dial(view, 420, "END")
+    _drag(view, 0, 90)  # the minute hand, from 8:00 PM
+    assert (s.tl_end_minutes, _time(view)) == (1215, "12:00 PM")
+    assert _send(view, "ESC") == "cancel"
+    assert s.tl_end_minutes == 1200

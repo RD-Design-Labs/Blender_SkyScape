@@ -1,6 +1,6 @@
 """The SkyScape sidebar (3D Viewport, N panel, "SkyScape" tab), spec S5.9.
 
-Main panel: Create Sky, then Place, Time (with a collapsed Timelapse sub-panel) and Sky. Everything else lives under one
+Main panel: Create Sky, then Place, Time (with the timelapse settings once Timelapse is on) and Sky. Everything else lives under one
 collapsed Advanced panel with five sub-panels: Clouds, Atmosphere, Sun & Light, Moon & Night, North & Scene.
 """
 
@@ -92,6 +92,13 @@ class SKYSCAPE_PT_manual(_Base, Panel):
         layout.prop(s, "timezone", text="Time zone")
 
 
+def _time_row(layout, text: str, target: str, fields: str) -> None:
+    """A button that opens the clock for one time, with an arrow that opens its typed fields."""
+    row = layout.row(align=True)
+    row.operator("skyscape.clock_dial", text=text).target = target
+    _popup(row, fields, "", icon="DOWNARROW_HLT")
+
+
 class SKYSCAPE_PT_time(_Base, Panel):
     bl_idname = "SKYSCAPE_PT_time"
     bl_label = "Time"
@@ -100,24 +107,27 @@ class SKYSCAPE_PT_time(_Base, Panel):
     def draw(self, context):
         s, layout = _settings(context), self.layout
         moment = driver.current_moment(s)
-        row = layout.row()
-        row.enabled = not moment.timelapse  # the frame range sets the time then; the date still picks its day
-        row.prop(s, "time_mode", expand=True)
         _popup(layout.row(), "SKYSCAPE_PT_calendar", driver.date_text(driver.settings_date(s)))
-        row = layout.row(align=True)
-        row.enabled = not moment.timelapse
-        if s.time_mode == "clock":
-            row.operator("skyscape.clock_dial", text=driver.clock_text(driver.local_naive(s)))
+        start = driver.clock_text(driver.local_naive(s))
+        _time_row(layout, f"{'Start Time' if s.tl_enabled else 'Time'}: {start}", "START", "SKYSCAPE_PT_exact_time")
+        if s.tl_enabled:
+            _time_row(layout, f"End Time: {driver.minutes_text(s.tl_end_minutes)}", "END", "SKYSCAPE_PT_exact_end")
+            layout.operator_menu_enum("skyscape.apply_span", "span", text="Span Presets")
         else:
-            row.prop(s, "solar_hours", slider=True)
-        _popup(row, "SKYSCAPE_PT_exact_time", "", icon="DOWNARROW_HLT")
-        if moment.timelapse:
-            local = moment.utc.astimezone(driver.zone(s))
-            layout.label(text=f"Frame {s.id_data.frame_current}: {driver.date_text(local)}, {driver.clock_text(local)}")
-        elif s.tl_enabled:
-            layout.label(text="Timelapse span does not occur: manual time", icon="ERROR")
-        row = layout.row(align=True)
-        row.operator_menu_enum("skyscape.apply_event", "event", text="Event Presets")
+            layout.operator_menu_enum("skyscape.apply_event", "event", text="Event Presets")
+        layout.prop(s, "tl_enabled", toggle=True, icon="TIME")
+        if s.tl_enabled:
+            box = layout.box()
+            box.prop(s, "tl_pacing", text="Pacing")
+            row = box.row(align=True)
+            row.prop(s, "tl_frame_start")
+            row.prop(s, "tl_frame_end")
+            box.operator("skyscape.bake_timelapse")
+            if moment.timelapse:
+                local = moment.utc.astimezone(driver.zone(s))
+                box.label(text=f"Frame {s.id_data.frame_current}: {driver.date_text(local)}, {driver.clock_text(local)}")
+            else:
+                box.label(text="Last frame must come after the first", icon="ERROR")
         _lines(layout.box(), driver.day_readout(s))
 
 
@@ -169,25 +179,18 @@ class SKYSCAPE_PT_exact_time(_Base, Panel):
         row.prop(s, "meridiem", text="")
 
 
-class SKYSCAPE_PT_timelapse(_Base, Panel):
-    bl_idname = "SKYSCAPE_PT_timelapse"
-    bl_label = "Timelapse"
-    bl_parent_id = "SKYSCAPE_PT_time"
-    bl_options = {"DEFAULT_CLOSED"}
+class SKYSCAPE_PT_exact_end(_Base, Panel):
+    """The same fields for the End Time of the timelapse."""
+
+    bl_idname = "SKYSCAPE_PT_exact_end"
+    bl_label = "Exact End Time"
+    bl_options = {"INSTANCED"}
 
     def draw(self, context):
-        s, layout = _settings(context), self.layout
-        layout.prop(s, "tl_enabled")
-        layout.prop(s, "tl_preset", text="Span")
-        if s.tl_preset == "custom":
-            col = layout.column(align=True)
-            col.prop(s, "tl_start_hour")
-            col.prop(s, "tl_end_hour")
-        layout.prop(s, "tl_pacing", text="Pacing")
-        row = layout.row(align=True)
-        row.prop(s, "tl_frame_start")
-        row.prop(s, "tl_frame_end")
-        layout.operator("skyscape.bake_timelapse", icon="TIME")
+        s, row = _settings(context), self.layout.row(align=True)
+        row.prop(s, "end_hour12", text="")
+        row.prop(s, "end_minute", text="")
+        row.prop(s, "end_meridiem", text="")
 
 
 def _lock(row, s, name: str, text: str):
@@ -302,7 +305,9 @@ class SKYSCAPE_PT_moon_night(_Base, Panel):
         events = driver.moon_events_for(s)
         for label, when in (("Moonrise", events.moonrise), ("Moonset", events.moonset)):
             box.label(text=f"{label} {driver.clock_text(when)}" if when else f"{label}: none this date")
-        layout.operator_menu_enum("skyscape.apply_event", "event", text="Jump to Event...")
+        row = layout.row()
+        row.enabled = not s.tl_enabled
+        row.operator_menu_enum("skyscape.apply_event", "event", text="Jump to Event...")
 
 
 class SKYSCAPE_PT_north_scene(_Base, Panel):
@@ -326,8 +331,8 @@ CLASSES = (
     SKYSCAPE_PT_manual,
     SKYSCAPE_PT_calendar,
     SKYSCAPE_PT_exact_time,
+    SKYSCAPE_PT_exact_end,
     SKYSCAPE_PT_time,
-    SKYSCAPE_PT_timelapse,
     SKYSCAPE_PT_sky,
     SKYSCAPE_PT_advanced,
     SKYSCAPE_PT_clouds,
