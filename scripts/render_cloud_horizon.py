@@ -21,7 +21,7 @@ from skyscape.astro.sun import sun_position
 from skyscape.astro.timeutil import julian_day
 from skyscape.constants import OWNED_PROP
 from skyscape.sky.cloud_nodes import build_clouds, clouds_runtime, layers_runtime
-from skyscape.sky.cloudmodel import build_sky_state
+from skyscape.sky.cloudmodel import build_sky_state, effective_cloud_cover
 from skyscape.sky.runtime import write_runtime
 from skyscape.sky.world_nodes import atmosphere_params, build_world, sky_tree, world_runtime
 
@@ -72,7 +72,7 @@ for name in names or ["night", "day"]:
         for height in heights:
             cam.location = (0.0, 0.0, height)
             extra = {"camera_height_m": height} if "camera_height_m" in inspect.signature(layers_runtime).parameters else {}
-            write_runtime(sc, layers_runtime(state.layers, quality, 1800.0, sun, **extra) | clouds_runtime(1800.0, sun))
+            write_runtime(sc, layers_runtime(state.layers, quality, 1800.0, sun, **extra) | clouds_runtime(1800.0, sun, atmosphere_params(state, quality, 0.0), effective_cloud_cover(state)))
             sc.render.filepath = os.path.abspath(f"scratch/renders/horizon_{tag}_{name}_{condition:.2f}_{height:.0f}.png")
             print("FRAME", name, condition, height, [(y.kind, round(y.base_altitude_m), round(y.coverage, 2)) for y in state.layers], round(state.visibility_km))
             bpy.ops.render.render(write_still=True)

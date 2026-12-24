@@ -50,7 +50,7 @@ write_runtime(handle.user_scene, world_runtime(sun_dir, (0.0, 0.0, -1.0), IDENTI
 apply_sun_light(handle.sun, sun_light(52.0, 0.0), sun_dir, SunOverrides())
 for n in range(6):
     t = 15.0 * n
-    write_runtime(handle.user_scene, layers_runtime(layers, "standard", t, sun_dir) | clouds_runtime(t, sun_dir))
+    write_runtime(handle.user_scene, layers_runtime(layers, "standard", t, sun_dir) | clouds_runtime(t, sun_dir, atmosphere_params(state, "standard", 0.0), 0.5))
     update_shadow_plane(handle, layers, "standard", t, sun_dir)
     sc.render.filepath = os.path.abspath(f"scratch/renders/shadows_{n}.png")
     bpy.ops.render.render(write_still=True)

@@ -106,28 +106,31 @@ def _ramp(c: float, c0: float, c1: float, v0: float, v1: float) -> float:
 
 
 def _plan(c: float, rng: random.Random) -> list[tuple[str, float]]:
-    """Which layers exist for slider value ``c``: ``(kind, coverage)`` pairs. Draws a fixed number of randoms."""
+    """Which layers exist for slider value ``c``: ``(kind, coverage)`` pairs. Draws a fixed number of randoms.
+
+    Coverages are true shares of the sky, chosen so that the layers together cover what the name says in oktas (eighths):
+    Few 1-2, Scattered 3-4, Broken 5-7. They meet at the band edges, so the sky fills up without jumps."""
     pick_a, pick_b, pick_c, jitter_a, jitter_b = (rng.random() for _ in range(5))
     j = 0.85 + 0.3 * jitter_a  # +-15% coverage variation by seed
     k = 0.85 + 0.3 * jitter_b
     label = okta_label(c)
     plan: list[tuple[str, float]]
     if label == "Clear":
-        plan = [("cirrus", _ramp(c, 0.0, 0.1, 0.04, 0.15) * j), ("cumulus", _ramp(c, 0.0, 0.1, 0.0, 0.05) * k)]
+        plan = [("cirrus", _ramp(c, 0.0, 0.1, 0.01, 0.05) * j), ("cumulus", _ramp(c, 0.0, 0.1, 0.0, 0.03) * k)]
     elif label == "Few":
-        plan = [("cirrus", _ramp(c, 0.1, 0.3, 0.15, 0.3) * j), ("cumulus", _ramp(c, 0.1, 0.3, 0.05, 0.2) * k)]
+        plan = [("cirrus", _ramp(c, 0.1, 0.3, 0.05, 0.08) * j), ("cumulus", _ramp(c, 0.1, 0.3, 0.03, 0.17) * k)]
     elif label == "Scattered":
         high = "cirrocumulus" if pick_a < 0.5 else "altocumulus"
         plan = [
-            ("cumulus" if pick_b < 0.6 else "stratocumulus", _ramp(c, 0.3, 0.55, 0.2, 0.45) * j),
-            (high, _ramp(c, 0.3, 0.55, 0.1, 0.3) * k),
-            ("cirrus", 0.2),
+            ("cumulus" if pick_b < 0.6 else "stratocumulus", _ramp(c, 0.3, 0.55, 0.19, 0.38) * j),
+            (high, _ramp(c, 0.3, 0.55, 0.06, 0.14) * k),
+            ("cirrus", 0.05),
         ]
     elif label == "Broken":
         plan = [
-            ("stratocumulus" if pick_b < 0.7 else "cumulus", _ramp(c, 0.55, 0.9, 0.5, 0.85) * j),
-            ("altocumulus", _ramp(c, 0.55, 0.9, 0.35, 0.75) * k),
-            ("cirrocumulus" if pick_c < 0.5 else "cirrostratus", _ramp(c, 0.55, 0.9, 0.3, 0.5)),
+            ("stratocumulus" if pick_b < 0.7 else "cumulus", _ramp(c, 0.55, 0.9, 0.36, 0.72) * j),
+            ("altocumulus", _ramp(c, 0.55, 0.9, 0.14, 0.5) * k),
+            ("cirrocumulus" if pick_c < 0.5 else "cirrostratus", _ramp(c, 0.55, 0.9, 0.1, 0.3)),
         ]
     else:  # Overcast: one deck that covers the sky, with a veil of ice cloud above
         deck = "stratus" if pick_a < 0.5 else "altostratus"

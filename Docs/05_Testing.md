@@ -316,4 +316,21 @@ Integrated Radeon, Blender 5.1.1, 1920x1080, 60 frames, `benchmark_viewport.py -
 | High | 36.9 | 62.6 |
 
 Not yet run on the RTX 3080. Looked at with `render_cloud_horizon.py` (Cycles, and EEVEE for night and day): no strip under the clouds at night at Sky Condition 0.5, 0.8 and 1.0; at 0.3 (few clouds) stars rightly reach
-the horizon. Not compared with a reference photo yet.
+the horizon.
+
+## Clouds against sky photographs (2026-12-24)
+`scripts/compare_hdri.py` renders panoramas (EEVEE, Blender 5.3, seeds 5 and 8) beside Poly Haven "puresky" HDRIs with the same sun height and measures both the same
+way (definitions in the script). Sky Condition is a match by eye and every photograph has its own white balance, so read these as "same ballpark", not as a fit.
+
+| | Photographs | Before | After |
+|---|---|---|---|
+| Clear sky, blue / red (sun 29 deg) | 4.9 | 4.4, 4.5 | 4.3, 4.5 |
+| Clear sky, luminance 6-10 deg over 40-60 deg | 3.9 | 4.0, 4.2 | 3.5, 4.1 |
+| Cloud blue / red, six skies with cloud | 1.1 to 1.6 | 2.0 to 2.5 | 1.1 to 1.9 |
+| Brightest cloud (90th percentile) over blue sky, sun 43 to 48 deg | 4.1, 6.0 | 2.3 to 2.5 | 3.0 to 3.7 |
+
+Still different: the brightest cumulus are dimmer than in the photographs, and heavy cloud (0.8) is flatter and darker. "puresky" files have their lowest degrees painted in, so
+they say nothing about the horizon; the night ones have town glow or the moon, so nothing about the Milky Way.
+
+Viewport cost, yesterday's commit and this one back to back, twice (integrated Radeon, 60 frames, median ms): Draft 77, 79 and 80, 81; Standard 91, 91 and 92, 92; High 105, 107
+and 105, 107. The machine was about twice as slow as for the table above: compare only runs made together.

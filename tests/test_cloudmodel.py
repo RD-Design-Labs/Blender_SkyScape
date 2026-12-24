@@ -110,6 +110,18 @@ def test_cover_rises_with_condition_on_average():
     assert means[0] < 0.2 and means[-1] >= 0.9
 
 
+@pytest.mark.parametrize(("condition", "low", "high"), [(0.05, 0.0, 1.0), (0.2, 1.0, 2.0), (0.42, 3.0, 4.0), (0.72, 5.0, 7.0), (1.0, 7.5, 8.0)])
+def test_the_layers_together_cover_what_the_name_says(condition, low, high):
+    """In oktas, by the WMO names: few 1-2, scattered 3-4, broken 5-7. Layers lie over each other at random."""
+    def oktas(state):
+        clear = 1.0
+        for layer in state.layers:
+            clear *= 1.0 - layer.coverage
+        return 8.0 * (1.0 - clear)
+
+    assert low - 0.25 <= mean(oktas(build_sky_state(condition, seed)) for seed in range(100)) <= high + 0.25
+
+
 def test_effective_cover_blocks_by_opacity():
     thin = SkyState(0.3, (CloudLayer("cirrus", 8000.0, 1000.0, 1.0, 5.0, 90.0, 1),), 40.0, 0.2)
     thick = SkyState(0.3, (CloudLayer("stratus", 800.0, 500.0, 1.0, 5.0, 90.0, 1),), 40.0, 0.2)

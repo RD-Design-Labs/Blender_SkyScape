@@ -31,6 +31,7 @@ import math
 import os
 from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache
 
 import numpy as np
 
@@ -187,6 +188,28 @@ def lookup(
     below = fade_per_deg * min(math.degrees(float(sun_elevation_rad)) - SUN_EL_MIN_DEG, 0.0)
     alpha = _tap_alpha(table, np.full(n, i0), uc, vc)[:, None]  # 1 when filled, 0 in a blank table
     return (np.exp(log0 * (1.0 - frac) + log1 * frac + below) * alpha).reshape(*shape, 3)
+
+
+@lru_cache(maxsize=512)
+def _tile_mean_log(params: AtmosphereParams, i: int) -> tuple[float, float, float]:
+    """ln of the mean radiance above the horizon under the sun of tile ``i``, by equal solid angles (within
+    about 1% by day and a few percent in deep twilight, whose light is a thin band along the horizon)."""
+    n_el, n_az = 48, 12
+    elev, az = np.meshgrid(np.arcsin((np.arange(n_el) + 0.5) / n_el), (np.arange(n_az) + 0.5) / n_az * np.pi, indexing="ij")
+    rgb = sky_radiance(params, math.radians(tile_elevation_deg(i)), elev, az).mean(axis=(0, 1))
+    return tuple(float(c) for c in np.log(np.maximum(rgb, LOG_FLOOR)))  # type: ignore[return-value]
+
+
+def sky_mean(params: AtmosphereParams, sun_elevation_rad: float) -> tuple[float, float, float]:
+    """Mean radiance of the sky above the horizon, sun disc left out, linear RGB at the node's scale: the light a cloud gets
+    from the sky. Follows the sun like ``lookup`` (blend of two tiles, the fade below the lowest). Cached per tile: a few
+    milliseconds the first time, nothing after that."""
+    position = tile_position(sun_elevation_rad)
+    i0, i1 = tiles_for(sun_elevation_rad)
+    share = position - i0
+    below = below_fade_per_deg(params) * min(math.degrees(sun_elevation_rad) - SUN_EL_MIN_DEG, 0.0)
+    low, high = _tile_mean_log(params, i0), _tile_mean_log(params, i1)
+    return tuple(math.exp(a * (1.0 - share) + b * share + below) for a, b in zip(low, high, strict=True))  # type: ignore[return-value]
 
 
 def table_key(params: AtmosphereParams) -> str:
