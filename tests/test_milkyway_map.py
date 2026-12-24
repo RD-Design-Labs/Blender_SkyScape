@@ -10,10 +10,11 @@ import pytest
 bpy = pytest.importorskip("bpy")
 
 from skyscape import handlers  # isort: skip
-from skyscape.constants import owned_name  # isort: skip
+from skyscape.constants import OWNED_PROP, owned_name  # isort: skip
 from skyscape.sky import milkyway_map as mw  # isort: skip
+from skyscape.sky import night_nodes  # isort: skip
 from skyscape.sky.scene_setup import find_owned  # isort: skip
-from skyscape.sky.world_nodes import sky_tree  # isort: skip
+from skyscape.sky.world_nodes import BUILD_PROP, sky_tree  # isort: skip
 
 pytestmark = pytest.mark.blender
 
@@ -86,7 +87,7 @@ def test_convert_ignores_the_files_working_colour_space(source):
 def test_a_new_sky_uses_the_download_and_a_setting_changes_it(ui_scene, source):
     bpy.ops.skyscape.create_sky()
     image, gain = _shown()
-    assert image.name == owned_name("Milky Way Map 8K Balanced") and gain == pytest.approx(mw.MAP_GAIN)
+    assert image.name == owned_name("Milky Way Map 8K Balanced") and gain == pytest.approx(night_nodes.MILKY_WAY_GAIN)
     ui_scene.skyscape.milky_way_size = "2K"
     assert _shown()[0].name == owned_name("Milky Way Map 2K Balanced")
     assert owned_name("Milky Way Map 8K Balanced") not in bpy.data.images  # not left in the file
@@ -95,7 +96,7 @@ def test_a_new_sky_uses_the_download_and_a_setting_changes_it(ui_scene, source):
 def test_without_a_download_the_bundled_map_shows(ui_scene, folder):
     bpy.ops.skyscape.create_sky()
     image, gain = _shown()
-    assert image.name == owned_name("Milky Way Map") and gain == pytest.approx(mw.BUNDLED_GAIN)
+    assert image.name == owned_name("Milky Way Bundled") and gain == pytest.approx(night_nodes.MILKY_WAY_GAIN)
 
 
 def test_a_file_keeps_its_packed_map_on_a_computer_without_the_download(ui_scene, source, folder):
@@ -112,4 +113,18 @@ def test_a_broken_original_is_not_used(ui_scene, folder):
     (folder / mw.SOURCE_FILE).write_bytes(b"not a picture")
     assert not mw.is_map(mw.source_path())
     bpy.ops.skyscape.create_sky()
-    assert _shown()[0].name == owned_name("Milky Way Map")
+    assert _shown()[0].name == owned_name("Milky Way Bundled")
+
+
+def test_an_older_files_dimmer_setting_is_not_kept_with_the_new_map(ui_scene, folder):
+    """Versions up to 0.1.1 packed a map 2.1 times brighter, with a gain to match."""
+    bpy.ops.skyscape.create_sky()
+    tree = sky_tree(find_owned(bpy.context).world)
+    old = bpy.data.images.new(owned_name("Milky Way Map"), 8, 4)
+    old[OWNED_PROP] = True
+    tree.nodes[owned_name("Milky Way")].image = old
+    tree.nodes[owned_name("Milky Way Gain")].inputs["Scale"].default_value = 0.35
+    tree[BUILD_PROP] = "2" + tree[BUILD_PROP][tree[BUILD_PROP].index("|"):]
+    handlers.load_post_handler()
+    image, gain = _shown()
+    assert image.name == owned_name("Milky Way Bundled") and gain == pytest.approx(night_nodes.MILKY_WAY_GAIN)

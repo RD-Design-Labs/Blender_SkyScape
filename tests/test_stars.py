@@ -117,4 +117,4 @@ def test_total_bundled_data_under_budget():
     root = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "skyscape", "data")
     total = sum(os.path.getsize(os.path.join(d, f)) for d, _, files in os.walk(root) for f in files)
     assert total < 10 * 1024 * 1024, total
-    assert os.path.getsize(os.path.join(root, "milkyway.jpg")) > 10_000
+    assert 100_000 < os.path.getsize(os.path.join(root, "milkyway.exr")) < 1_000_000

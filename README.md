@@ -42,7 +42,7 @@ blender --command extension build --source-dir skyscape --output-dir dist
 - Design: [Docs/superpowers/specs/2026-12-11-skyscape-design.md](Docs/superpowers/specs/2026-12-11-skyscape-design.md)
 
 ## Data sources and credits
-Everything below ships inside the add-on (about 0.5 MB of data); nothing is downloaded at run time except the optional online city lookup and the optional high-resolution Milky Way.
+Everything below ships inside the add-on (about 1 MB of data); nothing is downloaded at run time except the optional online city lookup and the optional high-resolution Milky Way.
 
 - **Cities:** [GeoNames](https://www.geonames.org/) (`cities15000`, `admin1CodesASCII`), licensed CC BY 4.0: cities of at
   least 100,000 people plus national capitals, in `skyscape/data/cities.csv.gz`, built by `scripts/build_city_db.py`.
@@ -51,10 +51,10 @@ Everything below ships inside the add-on (about 0.5 MB of data); nothing is down
   domain, 9,096 stars with J2000 position, V magnitude and B-V. Fetched as `bsc5.dat` from the Harvard CfA
   mirror (<http://tdc-www.harvard.edu/catalogs/bsc5.dat.gz>) and packed into `skyscape/data/stars.bin` by `scripts/build_star_catalog.py`.
 - **Milky Way:** NASA/Goddard Space Flight Center Scientific Visualization Studio, "Deep Star Maps 2020"
-  (<https://svs.gsfc.nasa.gov/4851/>), `starmap_2020_4k_print.jpg` (1024x512, celestial coordinates; shipped as `skyscape/data/milkyway.jpg`), public
-  domain. Credit: NASA/GSFC SVS; Gaia DR2: ESA/Gaia/DPAC; Hipparcos and Tycho catalogues (ESA).
-- **High-resolution Milky Way (optional, downloaded only when you press the button):** `milkyway_2020_8k.exr` (137 MB) from the same
-  "Deep Star Maps 2020" (<https://science.nasa.gov/svs/deep-star-maps-2020>). Credit: NASA/GSFC SVS, Ernie Wright (USRA); Gaia DR2: ESA/Gaia/DPAC.
+  (<https://svs.gsfc.nasa.gov/4851/>), `milkyway_2020_8k.exr` reduced to 2048x1024 and compressed (celestial coordinates; shipped as `skyscape/data/milkyway.exr`, built by
+  `scripts/build_milkyway.py`). Credit: NASA/GSFC SVS, Ernie Wright (USRA); Gaia DR2: ESA/Gaia/DPAC; Hipparcos and Tycho catalogues (ESA).
+- **High-resolution Milky Way (optional, downloaded only when you press the button):** the full-size original of the same map (137 MB),
+  from <https://science.nasa.gov/svs/deep-star-maps-2020>. Same credit.
 - **Moon:** NASA/Goddard Space Flight Center Scientific Visualization Studio, "CGI Moon Kit"
   (<https://svs.gsfc.nasa.gov/4720/>), `lroc_color_poles_1k.jpg` (1024x512, equirectangular colour map; shipped as `skyscape/data/moon.jpg`), public domain.
   Credit: NASA/GSFC/Arizona State University (LROC).

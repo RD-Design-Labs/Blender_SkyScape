@@ -4,7 +4,7 @@ Everything lives in the celestial frame or is computed from directions. Every pe
 directions, planet strengths, the celestial axes) is read from the scene's runtime values (``runtime.runtime_socket``),
 so moving through time never edits the node tree.
 
-Star map convention (also the one of ``data/milkyway.jpg``, checked in ``tests/test_world_nodes.py``): an
+Star map convention (also the one of ``data/milkyway.exr``, checked in ``tests/test_world_nodes.py``): an
 equirectangular map in J2000 celestial coordinates with RA 0 h in the middle and RA increasing to the left, which
 is exactly what Blender's Environment Texture produces for the vector (cos dec cos ra, cos dec sin ra, sin dec).
 """
@@ -22,10 +22,10 @@ from .night_math import bv_to_rgb, star_peak, star_sigma_px
 from .nodebuilder import NodeBuilder
 
 MOON_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "moon.jpg")
-MILKYWAY_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "milkyway.jpg")
+MILKYWAY_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "milkyway.exr")
 STAR_MAP_SIZE: dict[str, tuple[int, int]] = {"draft": (2048, 1024), "standard": (4096, 2048), "high": (4096, 2048)}
 
-MILKY_WAY_GAIN = 0.35  # the map's linear value times this is radiance in the world shader's scale
+MILKY_WAY_GAIN = 0.735  # the map's linear value times this is radiance in the world shader's scale
 MOON_GAIN = 4.5  # the map's linear albedo averages about 0.4, so this keeps the earlier 1.5-ish full-moon radiance
 MOON_ANGULAR_RADIUS_DEG = 0.2666  # mean apparent radius
 PLANET_SIGMA_DEG = 0.06
@@ -98,7 +98,7 @@ def star_image(quality: Quality) -> "bpy.types.Image":
 
 def milky_way_image() -> "bpy.types.Image":
     """The bundled Milky Way map, loaded once and packed so a saved .blend does not depend on the add-on's path."""
-    name = owned_name("Milky Way Map")
+    name = owned_name("Milky Way Bundled")  # not "Milky Way Map": files up to 0.1.1 hold a brighter picture by that name
     image = bpy.data.images.get(name)
     if image is not None and image.get(OWNED_PROP):
         return image

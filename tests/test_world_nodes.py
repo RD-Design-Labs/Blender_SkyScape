@@ -444,9 +444,10 @@ def test_star_map_puts_sirius_where_sirius_is(world):
 
 
 def test_milky_way_map_has_its_core_where_the_galactic_centre_is(world):
-    """The orientation check for data/milkyway.jpg: RA 0 in the middle, RA increasing to the left."""
+    """The orientation check for data/milkyway.exr: RA 0 in the middle, RA increasing to the left."""
     build_world(world, STATE, "standard")
     image = _node(world, "Milky Way").image
+    assert tuple(image.size) == (2048, 1024) and image.is_float and image.packed_file is not None
     core = _equirect_pixel(image, GC_RA_DEG, GC_DEC_DEG)
     pole = _equirect_pixel(image, 192.859, 27.128)  # north galactic pole: far from the plane
     assert core > 2.0 * pole

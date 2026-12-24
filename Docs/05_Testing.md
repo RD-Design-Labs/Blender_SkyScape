@@ -70,7 +70,7 @@ so the black band is Nishita's ground). PNGs are in `Docs/renders/task15/`. **Lo
 | `night_moon.png` | 28 Aug 22:30, full moon 22 deg up | camera aimed at the moon | the moon at dead centre of the frame (direction pipeline correct), stars and one planet |
 | `moon_crescent_zoom.png` | 18 Aug 20:15, 41% lit | 2.5 deg field | waxing crescent, bright limb on the sun side (right, sun in the west), daytime-twilight sky behind it |
 
-Orientation of `skyscape/data/milkyway.jpg`: RA 0 h is the middle column and RA increases to the LEFT (the galactic centre bulge is
+(Since 2026-12-23 the bundled map is `milkyway.exr`, 2048x1024, same orientation.) Orientation of `skyscape/data/milkyway.jpg`: RA 0 h is the middle column and RA increases to the LEFT (the galactic centre bulge is
 at x = 790 of 1024, 0.35 deg per pixel); that is exactly Blender's Environment Texture convention, so no flip is needed.
 `test_milky_way_map_has_its_core_where_the_galactic_centre_is` pins it. The map is low resolution (1024x512): at a 90 deg field
 (960 px) it is visibly soft, though the dust lanes read. Upscaling would not add detail; a larger Milky Way-only texture is a later swap.

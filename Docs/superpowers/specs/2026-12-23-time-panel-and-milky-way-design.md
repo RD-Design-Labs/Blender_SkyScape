@@ -32,6 +32,8 @@ Timelapse off                 Timelapse on
 - What a sky uses, and what is packed into the .blend, is a converted copy: EXR, half float, DWAA. Settings: **Compression** (Light 44 MB, Balanced 20 MB,
   Strong 14 MB at 8K; default Balanced) and **Size** (8K, 4K, 2K; default 8K). Compression makes the file smaller; Size also saves GPU memory.
 - With the original there, every sky uses it (new, opened or existing). Without it, a file that has a copy packed keeps it, otherwise the bundled map shows.
+- Added by the owner 2026-12-23: the bundled map is a 2K, strongly compressed copy of the same original (quality 15, 437 KB) instead of the
+  1024x512 print version, whose blurred bright stars showed as rings around the drawn ones.
 
 ## Approaches
 | | |
