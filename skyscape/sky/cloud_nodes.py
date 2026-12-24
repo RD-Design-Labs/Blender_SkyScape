@@ -57,11 +57,13 @@ HEIGHT_SPAN = 0.95  # a cloud stands up at most about this many times its featur
 HEIGHT_STEP = 0.3  # and between two heights a ray moves at most this many features sideways: more, and they show as plates
 NOISE_OCTAVES: dict[str, int] = {"draft": 4, "standard": 6, "high": 8}  # the octave count whose contrast each tier keeps
 FINE_DETAIL: dict[str, bool] = {"draft": False, "standard": True, "high": True}
-CLOUD_REFLECTANCE = 0.55  # radiance of the brightest sunlit cloud over that of a white surface facing the sun
+CLOUD_REFLECTANCE = 0.8  # radiance of the brightest sunlit cloud over that of a white surface facing the sun
 EVOLUTION_SECONDS = 5400.0  # the pattern has become an unrelated one after this much simulated time
 DRIFT_FOLD = cloudnoise.PERIOD  # noise units after which every read repeats
 THIN_DEPTH, THICK_DEPTH, THICK_POWER = 1.3, 100.0, 6.0  # see ``celestial_transmittance``
 SUN_WHITE_PER_W_M2 = SUN_ENERGY_PER_W_M2 / math.pi  # radiance, in the sky's scale, of a white surface per W/m2 of sun on it
+CLOUD_TRANSMITTANCE = 0.25  # share of the daylight that comes out under cloud of average thickness: Kasten and Czeplak, as in ``lighting``
+BODY_CONTRAST = 0.7  # and by how much (ln) it falls per standard deviation of the pattern that the cloud is thicker
 GROUND_ALBEDO = 0.25  # grass, soil, dry vegetation: 0.15 to 0.3
 EARTH_RADIUS_M = 6371000.0
 MIN_RISE_SHARE = 0.5  # a camera above half a layer's altitude still sees it from half way: nearer, a sheet without depth looks flat
@@ -219,10 +221,10 @@ def density_group(quality: Quality, soft: bool = False) -> "bpy.types.ShaderNode
     image = noise_image()
     existing = bpy.data.node_groups.get(name)
     if existing is not None and existing.get(OWNED_PROP):
-        if "Warped" in existing.interface.items_tree:
+        if "Body" in existing.interface.items_tree:
             return existing
         bpy.data.node_groups.remove(existing)  # from a file saved by an older version, like the layer group
-    group = _new_group(name, [("Coordinate", _V3, (0.0, 0.0, 0.0)), ("Warp", "NodeSocketFloat", 0.0), *_inputs(("base", "fine"))], [("Density", "NodeSocketFloat"), ("Warped", _V3)])
+    group = _new_group(name, [("Coordinate", _V3, (0.0, 0.0, 0.0)), ("Warp", "NodeSocketFloat", 0.0), *_inputs(("base", "fine"))], [("Density", "NodeSocketFloat"), ("Warped", _V3), ("Body", "NodeSocketFloat")])
     b = NodeBuilder(group)
     gi = b.add("NodeGroupInput", "Inputs", 0)
     go = b.add("NodeGroupOutput", "Outputs", 9)
@@ -244,6 +246,7 @@ def density_group(quality: Quality, soft: bool = False) -> "bpy.types.ShaderNode
     if fine:
         fine_uv = b.vmath("Fine Coordinate", "SCALE", warped.outputs[0], col=5, scale=float(cloudnoise.FINE_SCALE))
         total = b.math("Base And Fine", "ADD", total, _field(b, "Fine", image, fine_uv.outputs[0], i["Fine"], 6), col=9).outputs[0]
+    b.link(total, go.inputs["Body"])  # how thick the cloud is: goes on rising where the density has reached 1
     out = b.math("Density", "MULTIPLY", total, 1.0, col=9, clamp=True)
     b.link(out.outputs[0], go.inputs["Density"])
     return group
@@ -265,7 +268,7 @@ def layer_group(quality: Quality) -> "bpy.types.ShaderNodeTree":
     name = f"{LAYER_GROUP} {quality}"
     existing = bpy.data.node_groups.get(name)
     if existing is not None and existing.get(OWNED_PROP):
-        if _label("height") in existing.interface.items_tree:
+        if _label("body") in existing.interface.items_tree:
             return existing
         bpy.data.node_groups.remove(existing)  # from a file saved by an older version; every sky is rebuilt on load
     F, V, C = "NodeSocketFloat", _V3, "NodeSocketColor"
@@ -273,7 +276,7 @@ def layer_group(quality: Quality) -> "bpy.types.ShaderNodeTree":
         name,
         [
             ("Direction", V, (0.0, 0.0, 1.0)), ("Sun Direction", V, (0.0, 0.0, 1.0)), ("Sun Colour", C, (1.0, 1.0, 1.0, 1.0)),
-            ("Ambient Colour", C, (0.3, 0.4, 0.5, 1.0)), ("Sky Colour", C, (0.3, 0.4, 0.5, 1.0)), *_inputs(LAYER_FIELDS),
+            ("Ambient Colour", C, (0.3, 0.4, 0.5, 1.0)), ("Through Colour", C, (0.0, 0.0, 0.0, 1.0)), ("Sky Colour", C, (0.3, 0.4, 0.5, 1.0)), *_inputs(LAYER_FIELDS),
         ],
         [("Colour", C), ("Alpha", F), ("Celestial Depth", F)],
     )
@@ -395,11 +398,19 @@ def layer_group(quality: Quality) -> "bpy.types.ShaderNodeTree":
     both = b.vmath("Sun Plus Ambient", "ADD", sun_part.outputs[0], i["Ambient Colour"], col=18)
     dark = b.vmath("Cloud Colour", "SCALE", both.outputs[0], col=19)
     b.link(own_dark.outputs[0], dark.inputs["Scale"])
+    # Daylight that comes through the cloud, seen from below: more where it is thin. Far away: that of the average cloud.
+    body = b.add("ShaderNodeSeparateXYZ", "Body Values", 1)
+    b.link(i["Body"], body.inputs[0])
+    excess = b.math("Body Excess", "SUBTRACT", body.outputs[0], b.tree.nodes[owned_name("Density Here")].outputs["Body"], col=12)
+    thin_body = b.math("Body Depth", "MULTIPLY", b.math("Body Contrast", "MULTIPLY", excess.outputs[0], body.outputs[1], col=13).outputs[0], near_share, col=14)
+    through = b.math("Light Through", "MULTIPLY", b.math("Body Transmittance", "EXPONENT", thin_body.outputs[0], col=15).outputs[0], low, col=16)
+    under = b.vmath("Through Part", "SCALE", i["Through Colour"], col=18, scale=through.outputs[0])
+    cloud = b.vmath("Cloud Light", "ADD", dark.outputs[0], under.outputs[0], col=19)
     air = b.math("Air Depth", "MULTIPLY", dist.outputs[0], b.math("Air Depth Rate", "MULTIPLY", haze_per_m, -1.0, col=17).outputs[0], col=18)
     haze = b.add("ShaderNodeMix", "Colour", 19, data_type="VECTOR", clamp_factor=True)
     b.link(b.math("Air Transmittance", "EXPONENT", air.outputs[0], col=18).outputs[0], haze.inputs[0])
     b.link(i["Sky Colour"], haze.inputs[4])
-    b.link(dark.outputs[0], haze.inputs[5])
+    b.link(cloud.outputs[0], haze.inputs[5])
     b.link(haze.outputs[1], go.inputs["Colour"])
 
     above = b.math("Above Horizon", "GREATER_THAN", dz, 0.0, col=2)  # the sky draws the ground below
@@ -476,14 +487,15 @@ def build_clouds(tree: "bpy.types.NodeTree", quality: Quality) -> None:
     air = b.add("ShaderNodeMix", "Cloud Air Colour", 1, data_type="VECTOR", clamp_factor=True)
     b.link(runtime_input(b, "cloud_overcast", 0), air.inputs[0])
     b.link(tree.nodes[owned_name("Sky Colour")].outputs["Colour"], air.inputs[4])
-    b.link(ambient, air.inputs[5])
+    through = runtime_input(b, "cloud_through_rgb", 0)
+    b.link(through, air.inputs[5])
 
     group = layer_group(quality)
     depth = 0.0  # minus the optical depth of the layers so far, for the light of the sun disc, moon and stars
     for slot in reversed(range(MAX_LAYERS)):  # slots hold the layers lowest first: composite the highest first
         node = b.add("ShaderNodeGroup", f"Cloud Layer {slot}", 2)
         node.node_tree = group
-        for name, socket in (("Direction", view), ("Sun Direction", sun), ("Sun Colour", sun_col), ("Ambient Colour", ambient), ("Sky Colour", air.outputs[1])):
+        for name, socket in (("Direction", view), ("Sun Direction", sun), ("Sun Colour", sun_col), ("Ambient Colour", ambient), ("Through Colour", through), ("Sky Colour", air.outputs[1])):
             b.link(socket, node.inputs[name])
         for field, socket in layer_sockets(b, slot, 0).items():
             b.link(socket, node.inputs[_label(field)])
@@ -580,6 +592,9 @@ def _layer_values(layer: CloudLayer, quality: Quality, clock_s: float, sun: Vec3
         gain = contrast * weight / edge
         r, g = gain * math.cos(turn * speed), gain * math.sin(turn * speed)
         values[name] = (r, g, level - 0.5 * (r + g))  # the fields are centred on 0.5
+    # Thickness: that of the average cloud (the mean of the pattern above half density), and how fast light fades with more.
+    rank = _NORMAL.inv_cdf(min(max(layer.coverage, 0.00135), 0.99865))
+    values["body"] = (0.5 + spread * (rank + _NORMAL.pdf(rank) / _NORMAL.cdf(rank)), BODY_CONTRAST / spread, 0.0)
     # Far away: the mean density, and how fast the gaps close at a slant: each feature size a ray moves sideways inside the
     # layer's depth is another chance, (1 - mean), to meet cloud (see ``slant_cover``).
     mean = _mean_density(centre, spread)
@@ -648,21 +663,24 @@ def clouds_runtime(
     in the sky's radiance scale): what the Sun lamp gives a white surface facing it, times ``CLOUD_REFLECTANCE``, in the
     sun's colour at its elevation, from the unit ``sun_direction`` (world axes); less under an overcast, whose layers shade each other. ``cloud_ambient_rgb`` is the colour of cloud in shade: lit
     by the whole sky of ``params``, not by the piece of it behind the cloud, and by the sunlit ground, whose light is what makes
-    the underside of a cloud grey and not blue. Under an overcast (``cloud_cover``, 0 to 1) the open sky's part goes, and the
-    ground's part stands for the daylight that comes through the deck. ``cloud_overcast`` is ``overcast_share``.
+    the underside of a cloud grey and not blue. Under an overcast (``cloud_cover``, 0 to 1) the open sky's part goes, and
+    the ground is darker. ``cloud_through_rgb`` is the daylight that comes out under cloud of average thickness. ``cloud_overcast`` is ``overcast_share``.
     """
     elevation_rad = math.asin(min(max(sun_direction[2], -1.0), 1.0))
     light = sun_light(math.degrees(elevation_rad), 0.0)
     white = light.irradiance_w_m2 * SUN_WHITE_PER_W_M2
     overcast = overcast_share(cloud_cover)
     ground = white * max(sun_direction[2], 0.0)
+    open_sky = sky_mean(params, elevation_rad)
     ambient = tuple(
-        0.5 * (1.0 - overcast) * sky + 0.5 * GROUND_ALBEDO * (sky + ground * sun)
-        for sky, sun in zip(sky_mean(params, elevation_rad), light.rgb, strict=True)
+        0.5 * (1.0 - overcast) * sky + 0.5 * GROUND_ALBEDO * (1.0 - (1.0 - CLOUD_TRANSMITTANCE) * overcast) * (sky + ground * sun)
+        for sky, sun in zip(open_sky, light.rgb, strict=True)
     )
+    through = tuple(CLOUD_TRANSMITTANCE * (sky + ground * sun) for sky, sun in zip(open_sky, light.rgb, strict=True))
     return {
         "cloud_clock_s": float(simulated_seconds),
         "cloud_sun_rgb": tuple(c * white * CLOUD_REFLECTANCE * (1.0 - overcast) for c in light.rgb),
         "cloud_ambient_rgb": ambient,
+        "cloud_through_rgb": through,
         "cloud_overcast": overcast,
     }

@@ -466,3 +466,9 @@ The mean of the sky needs many elevations: in twilight the light is a thin band 
 
 ## [eevee] [panorama] EEVEE renders panoramas only from Blender 5.3 (2026-12-24)
 5.0, 5.1 and 5.2 accept `camera.type = "PANO"` with EEVEE and silently render a perspective view. The middle of an equirectangular image is the camera's forward (+Y for rotation 90, 0, 0).
+
+## [clouds] [hdri] Heavy cloud was flat and dark: the density clips, and no light came through (2026-12-24)
+About half of a cumulus deck is past full density, so everything computed from the clamped density is one shade there. The density group also gives the sum before the clamp
+("Body"), at no extra read: the light that comes through falls with it. How much comes through on average is not free to choose: 25% of the daylight, the figure
+`lighting` uses for the ground under an overcast; without it the base was 3 to 4 times too dark for the light on the scene.
+Judge clouds at a sensible exposure: at -2 stops by day they look like flat white, at -4 the shading is there. `render_cloud_horizon.py` sets -2 by day.

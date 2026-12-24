@@ -8,7 +8,8 @@
 | UI cleanup and clock dial | `superpowers/specs/2026-12-23-ui-cleanup-design.md` | Done, owner approved 2026-12-23, merged to `main` (plan `superpowers/plans/2026-12-23-ui-cleanup.md`) |
 | Time panel and high-res Milky Way | `superpowers/specs/2026-12-23-time-panel-and-milky-way-design.md` | Done, owner approved 2026-12-23, merged to `main` (plan `superpowers/plans/2026-12-23-time-panel-and-milky-way.md`) |
 | Cloud horizon and cloud height | `04_LessonsLearned.md` `[horizon]`, numbers in `05_Testing.md` | Merged; owner signed off 2026-12-24 |
-| Cloud light and cover, compared with HDRIs | `04_LessonsLearned.md` `[hdri]`, numbers in `05_Testing.md` | Merged; owner signed off 2026-12-24. Next: brighter cumulus, less flat heavy cloud (0.8) |
+| Cloud light and cover, compared with HDRIs | `04_LessonsLearned.md` `[hdri]`, numbers in `05_Testing.md` | Merged; owner signed off 2026-12-24 |
+| Brighter cumulus, heavy cloud with structure | `04_LessonsLearned.md` `[hdri]`, numbers in `05_Testing.md` | On `feature/cloud-contrast`, waiting for the owner's look. Open: a daytime sky is pale at exposure 0, best near -4 |
 
 ## Documents
 | File | What it is |
