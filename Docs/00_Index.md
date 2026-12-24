@@ -5,11 +5,13 @@
 |--------|-----|--------|
 | v1 implementation | `superpowers/plans/2026-12-11-skyscape-implementation.md` | Tasks 0-19 done (Background Set works; time/coords; sun position; solar events; time zones and DST; moon; planets; stars, sky rotation, Milky Way; offline cities; online lookup, coordinate paste; sun light model; sky condition; timeline; sky scene create/remove; world shader: Nishita atmosphere, stars, Milky Way, moon with phase, planets; cloud layers with lit form, wind and evolution; derived sun lamp and moving cloud-shadow plane; settings, operators and sidebar panels), frame handler, persistence and timelapse drive; Task 20 next |
 | Performance pass | `Done/performance-pass-prompt.md`, numbers in `05_Testing.md` | Done, owner approved the look 2026-12-23, merged to `main`; RTX 3080 run: Standard at 60 fps |
+| UI cleanup and clock dial | `superpowers/specs/2026-12-23-ui-cleanup-design.md` | Design awaiting the owner's approval, branch `feature/ui-cleanup` |
 
 ## Documents
 | File | What it is |
 |------|------------|
 | `superpowers/specs/2026-12-11-skyscape-design.md` | Approved v1 design: goals, non-goals, anti-goals, decisions |
+| `superpowers/specs/2026-12-23-ui-cleanup-design.md` | UI cleanup: frame-true time, visible randomized values, calendar, viewport clock dial |
 | `superpowers/plans/2026-12-11-skyscape-implementation.md` | Task-by-task implementation plan |
 | `superpowers/plans/2026-12-12-own-sky-table.md` | Own sky table rewrite (Nishita port, attribute-driven time): done, owner signed off the sheets 2026-12-13, merged to `main`; idea in `Done/own-sky-table.md`. Open owner decisions: Draft twilight (R7), shadow-plane frame time, packing the table |
 | `05_Testing.md` | How to run the tests, why the flags matter, and visual-check records (renders in `renders/task15/`) |
