@@ -18,18 +18,17 @@ import numpy as np
 
 from ..astro.stars import load_catalog
 from ..constants import OWNED_PROP, Quality, owned_name
-from .night_math import bv_to_rgb, star_peak, star_sigma_px
+from .night_math import STAR_SIGMA_DEG, bv_to_rgb, star_peak
 from .nodebuilder import NodeBuilder
 
 MOON_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "moon.jpg")
 MILKYWAY_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "milkyway.exr")
-STAR_MAP_SIZE: dict[str, tuple[int, int]] = {"draft": (2048, 1024), "standard": (4096, 2048), "high": (4096, 2048)}
+STAR_MAP_SIZE = (2048, 1024)  # it only says which star is near; the dot is drawn by the shader
+STAR_REACH_SIGMAS = 5.0  # where a dot ends: the brightest has faded to 0.0004
 
 MILKY_WAY_GAIN = 0.735  # the map's linear value times this is radiance in the world shader's scale
 MOON_GAIN = 4.5  # the map's linear albedo averages about 0.4, so this keeps the earlier 1.5-ish full-moon radiance
 MOON_ANGULAR_RADIUS_DEG = 0.2666  # mean apparent radius
-PLANET_SIGMA_DEG = 0.06
-PLANET_MAX_RADIANCE = 25.0
 PLANET_COLORS = {"venus": (1.0, 0.97, 0.9), "mars": (1.0, 0.55, 0.35), "jupiter": (1.0, 0.92, 0.8), "saturn": (1.0, 0.88, 0.62)}
 
 BAKE_COUNT = 0  # how many times the star map was baked in this session (tests read it)
@@ -44,61 +43,78 @@ def forget_star_image() -> None:
         bpy.data.images.remove(image)
 
 
-def _bake_star_pixels(width: int, height: int) -> np.ndarray:
-    """The star map as (height, width, 3) float32: each star a small Gaussian. Stars of the same stamp radius are drawn
-    together, so 9,096 stars take a few array operations rather than a Python loop."""
+def _bake_star_pixels(width: int, height: int) -> tuple[np.ndarray, np.ndarray]:
+    """For each pixel of a celestial map, the unit direction and the colour (times peak radiance) of the star that shines most
+    there, as two (height, width, 3) float32 arrays; black where no star's dot reaches. The shader draws the dot itself from the
+    true angle to the star, so it is round at any declination and sharp at any zoom."""
     cat = load_catalog()
-    img = np.zeros((height * width, 3), dtype=np.float64)
     peak = np.array([star_peak(m) for m in cat.magnitude])
-    # the sigma helper is in pixels of a 4096-wide map
-    sigma = np.maximum(np.array([star_sigma_px(m) for m in cat.magnitude]) * width / 4096.0, 0.6)
-    rgb = np.array([bv_to_rgb(bv) for bv in cat.bv])
-    cx = (0.5 - np.asarray(cat.ra_deg) / 360.0) * width - 0.5
-    cy = (0.5 + np.asarray(cat.dec_deg) / 180.0) * height - 0.5
-    radius = np.ceil(3.0 * sigma).astype(np.int64)
-    for r in np.unique(radius):
-        k = np.flatnonzero(radius == r)
-        offsets = np.arange(-r, r + 1)
-        ys = np.rint(cy[k]).astype(np.int64)[:, None] + offsets  # (stars, stamp)
-        xs = np.rint(cx[k]).astype(np.int64)[:, None] + offsets
-        two_s2 = 2.0 * sigma[k, None] ** 2
-        gy = np.exp(-((ys - cy[k, None]) ** 2) / two_s2) * ((ys >= 0) & (ys < height))
-        gx = np.exp(-((xs - cx[k, None]) ** 2) / two_s2)
-        weight = peak[k, None, None] * gy[:, :, None] * gx[:, None, :]
-        index = (np.clip(ys, 0, height - 1)[:, :, None] * width + (xs % width)[:, None, :]).ravel()
-        for c in range(3):
-            np.add.at(img[:, c], index, (weight * rgb[k, c][:, None, None]).ravel())
-    return img.reshape(height, width, 3).astype(np.float32)
+    colour = np.array([bv_to_rgb(bv) for bv in cat.bv]) * peak[:, None]
+    ra, dec = np.radians(np.asarray(cat.ra_deg)), np.radians(np.asarray(cat.dec_deg))
+    star = np.stack([np.cos(dec) * np.cos(ra), np.cos(dec) * np.sin(ra), np.sin(dec)], axis=1)
+    # Direction of every pixel centre (RA 0 in the middle, increasing to the left).
+    pixel_ra = 2.0 * np.pi * (0.5 - (np.arange(width) + 0.5) / width)
+    pixel_dec = np.pi * ((np.arange(height) + 0.5) / height - 0.5)
+    sigma = math.radians(STAR_SIGMA_DEG)
+    corner = 0.5 * math.hypot(np.pi / height, 2.0 * np.pi / width)  # farthest point of a pixel from its centre
+    reach = STAR_REACH_SIGMAS * sigma + corner
+    cx, cy = (0.5 - ra / (2.0 * np.pi)) * width - 0.5, (0.5 + dec / np.pi) * height - 0.5
+    ry = math.ceil(reach / np.pi * height)
+    edge = np.minimum(np.abs(dec) + reach, np.pi / 2)  # the row nearest the pole that the dot touches is the widest
+    rx = np.minimum(np.ceil(reach / np.maximum(np.cos(edge), 1e-6) / (2.0 * np.pi) * width), width // 2).astype(np.int64)
+    found: list[tuple[np.ndarray, np.ndarray, np.ndarray]] = []  # (pixel, brightness there, star)
+    for r in np.unique(rx):
+        k = np.flatnonzero(rx == r)
+        ys = np.rint(cy[k]).astype(np.int64)[:, None] + np.arange(-ry, ry + 1)
+        xs = (np.rint(cx[k]).astype(np.int64)[:, None] + np.arange(-r, r + 1)) % width
+        row = np.clip(ys, 0, height - 1)
+        d, a = pixel_dec[row][:, :, None], pixel_ra[xs][:, None, :]
+        haversine = np.sin((d - dec[k, None, None]) / 2) ** 2 + np.cos(d) * np.cos(dec[k, None, None]) * np.sin((a - ra[k, None, None]) / 2) ** 2
+        nearest = np.maximum(2.0 * np.arcsin(np.sqrt(np.minimum(haversine, 1.0))) - corner, 0.0)
+        keep = nearest < STAR_REACH_SIGMAS * sigma
+        score = np.log(peak[k])[:, None, None] - nearest**2 / (2.0 * sigma**2)
+        index = row[:, :, None] * width + xs[:, None, :]
+        found.append((index[keep], score[keep], np.broadcast_to(k[:, None, None], keep.shape)[keep]))
+    pixel, score, which = (np.concatenate(part) for part in zip(*found, strict=True))
+    order = np.argsort(score, kind="stable")  # the brightest is written last
+    winner = np.full(width * height, -1, dtype=np.int64)
+    winner[pixel[order]] = which[order]
+    lit = winner >= 0
+    directions, colours = np.zeros((width * height, 3), np.float32), np.zeros((width * height, 3), np.float32)
+    directions[lit], colours[lit] = star[winner[lit]], colour[winner[lit]]
+    return directions.reshape(height, width, 3), colours.reshape(height, width, 3)
 
 
-def star_image(quality: Quality) -> "bpy.types.Image":
-    """The baked celestial star map (float, Non-Color), made once per session and reused by every world."""
+def star_images() -> tuple["bpy.types.Image", "bpy.types.Image"]:
+    """The baked star maps, directions and colours (float, Non-Color), made once per session and reused by every world."""
     global BAKE_COUNT
-    width, height = STAR_MAP_SIZE[quality]
-    name = owned_name(f"Star Map {width}")  # one per size: scenes on different qualities must not rebuild each other's
-    image = bpy.data.images.get(name)
-    if image is not None and image.get(OWNED_PROP) and tuple(image.size) == (width, height):
-        if _baked_ptr.get(name) == image.as_pointer():
-            return image
-    else:
-        if image is not None and image.get(OWNED_PROP):
-            bpy.data.images.remove(image)
-        image = bpy.data.images.new(name, width, height, alpha=False, float_buffer=True, is_data=True)
-        image[OWNED_PROP] = True
-    image.colorspace_settings.name = "Non-Color"  # before the pixels: changing it afterwards regenerates (blanks) the image
-    rgb = _bake_star_pixels(width, height)
-    rgba = np.ones((height, width, 4), dtype=np.float32)
-    rgba[:, :, :3] = rgb
-    image.pixels.foreach_set(rgba.ravel())
-    image.update()
+    width, height = STAR_MAP_SIZE
+    names = [owned_name(f"Star Map {kind}") for kind in ("Directions", "Colours")]
+    images = [bpy.data.images.get(name) for name in names]
+    if all(i is not None and i.get(OWNED_PROP) and _baked_ptr.get(i.name) == i.as_pointer() for i in images):
+        return images[0], images[1]
+    for name, pixels in zip(names, _bake_star_pixels(width, height), strict=True):
+        image = bpy.data.images.get(name)
+        if image is None or not image.get(OWNED_PROP) or tuple(image.size) != (width, height):
+            if image is not None and image.get(OWNED_PROP):
+                bpy.data.images.remove(image)
+            image = bpy.data.images.new(name, width, height, alpha=False, float_buffer=True, is_data=True)
+            image.name = name
+            image[OWNED_PROP] = True
+        image.colorspace_settings.name = "Non-Color"  # before the pixels: changing it afterwards regenerates (blanks) the image
+        image.use_half_precision = False  # half floats are 0.03 degrees apart: a star's own width
+        rgba = np.ones((height, width, 4), dtype=np.float32)
+        rgba[:, :, :3] = pixels
+        image.pixels.foreach_set(rgba.ravel())
+        image.update()
+        _baked_ptr[image.name] = image.as_pointer()
     BAKE_COUNT += 1
-    _baked_ptr[name] = image.as_pointer()
-    return image
+    return bpy.data.images[names[0]], bpy.data.images[names[1]]
 
 
 def milky_way_image() -> "bpy.types.Image":
     """The bundled Milky Way map, loaded once and packed so a saved .blend does not depend on the add-on's path."""
-    name = owned_name("Milky Way Bundled")  # not "Milky Way Map": files up to 0.1.1 hold a brighter picture by that name
+    name = owned_name("Milky Way 2K Bundled")  # a new name for each new picture: older files hold the older one
     image = bpy.data.images.get(name)
     if image is not None and image.get(OWNED_PROP):
         return image
@@ -142,21 +158,27 @@ def build_night(b: NodeBuilder, direction, quality: Quality, rt: RuntimeSockets)
     for axis, node in zip("XYZ", cel, strict=True):
         b.link(node.outputs["Value"], cvec.inputs[axis])
 
-    interp = "Linear" if quality == "draft" else "Cubic"
-    stars = b.add("ShaderNodeTexEnvironment", "Stars", 4, image=star_image(quality), interpolation=interp)
-    b.link(cvec.outputs[0], stars.inputs["Vector"])
+    star_directions, star_colours = star_images()
+    near = b.add("ShaderNodeTexEnvironment", "Nearest Star", 4, image=star_directions, interpolation="Closest")
+    b.link(cvec.outputs[0], near.inputs["Vector"])
+    colours = b.add("ShaderNodeTexEnvironment", "Star Colours", 4, image=star_colours, interpolation="Closest")
+    b.link(cvec.outputs[0], colours.inputs["Vector"])
+    unit = b.vmath("Celestial Unit", "NORMALIZE", cvec.outputs[0], col=4)
+    dot = _add_dot(b, "Star", unit.outputs[0], near.outputs["Color"])
+    stars = b.vmath("Stars", "SCALE", colours.outputs["Color"], col=6, scale=dot)
     mw = b.add("ShaderNodeTexEnvironment", "Milky Way", 4, image=milky_way_image(), interpolation="Linear")
     b.link(cvec.outputs[0], mw.inputs["Vector"])
     mw_gain = b.vmath("Milky Way Gain", "SCALE", mw.outputs["Color"], col=5, scale=MILKY_WAY_GAIN)
-    total = b.vmath("Stars Plus Milky Way", "ADD", stars.outputs["Color"], mw_gain.outputs[0], col=6)
+    total = b.vmath("Stars Plus Milky Way", "ADD", stars.outputs[0], mw_gain.outputs[0], col=6)
 
     for name in PLANET_COLORS:
         total = _add_planet(b, direction, name, total, rt)
 
     mask = _horizon_mask(b, direction)
-    night = b.vmath("Night Colour", "SCALE", total.outputs[0], col=8, scale=None)
-    b.link(mask, night.inputs["Scale"])
-    moon = _build_moon(b, direction, mask, rt)
+    moon, disc = _build_moon(b, direction, mask, rt)
+    uncovered = b.math("Not Behind The Moon", "SUBTRACT", 1.0, disc, col=8)
+    seen = b.math("Night Visible", "MULTIPLY", mask, uncovered.outputs[0], col=8)
+    night = b.vmath("Night Colour", "SCALE", total.outputs[0], col=8, scale=seen.outputs[0])
     return night.outputs[0], moon
 
 
@@ -167,24 +189,30 @@ def _horizon_mask(b: NodeBuilder, direction):
     return m.outputs[0]
 
 
+def _add_dot(b: NodeBuilder, title: str, direction, centre):
+    """A Gaussian dot of ``STAR_SIGMA_DEG`` around the unit vector ``centre``: 1 in the middle."""
+    diff = b.vmath(f"{title} Offset", "SUBTRACT", direction, centre, col=6)
+    dist = b.vmath(f"{title} Distance", "LENGTH", diff.outputs[0], col=6)
+    sig = math.radians(STAR_SIGMA_DEG)
+    sq = b.math(f"{title} Distance Squared", "MULTIPLY", dist.outputs["Value"], dist.outputs["Value"], col=6)
+    expo = b.math(f"{title} Falloff Exponent", "MULTIPLY", sq.outputs[0], -1.0 / (2.0 * sig * sig), col=6)
+    return b.math(f"{title} Glow", "EXPONENT", expo.outputs[0], col=6).outputs[0]
+
+
 def _add_planet(b: NodeBuilder, direction, name: str, total, rt: RuntimeSockets):
     title = name.capitalize()
     pdir = rt(f"planet_{name}_direction")
     strength = rt(f"planet_{name}_strength")
-    diff = b.vmath(f"{title} Offset", "SUBTRACT", direction, pdir, col=6)
-    dist = b.vmath(f"{title} Distance", "LENGTH", diff.outputs[0], col=6)
-    sig = math.radians(PLANET_SIGMA_DEG)
-    sq = b.math(f"{title} Distance Squared", "MULTIPLY", dist.outputs["Value"], dist.outputs["Value"], col=6)
-    expo = b.math(f"{title} Falloff Exponent", "MULTIPLY", sq.outputs[0], -1.0 / (2.0 * sig * sig), col=6)
-    glow = b.math(f"{title} Glow", "EXPONENT", expo.outputs[0], col=6)
-    amp = b.math(f"{title} Amplitude", "MULTIPLY", glow.outputs[0], strength, col=7)
+    amp = b.math(f"{title} Amplitude", "MULTIPLY", _add_dot(b, title, direction, pdir), strength, col=7)
     col = b.vmath(f"{title} Colour", "SCALE", PLANET_COLORS[name], col=7)
     b.link(amp.outputs[0], col.inputs["Scale"])
     return b.vmath(f"With {title}", "ADD", total.outputs[0], col.outputs[0], col=7)
 
 
 def _build_moon(b: NodeBuilder, w, mask, rt: RuntimeSockets):
-    """Moon disc: a sphere shaded by the real sun direction (Lommel-Seeliger), so phase and limb come from geometry."""
+    """Moon disc: a sphere shaded by the real sun direction (Lommel-Seeliger), so phase and limb come from geometry.
+
+    Returns its radiance and how much of the view it covers (0 to 1)."""
     sin_r = math.sin(math.radians(MOON_ANGULAR_RADIUS_DEG))
     moon_dir = rt("moon_direction")
     sun_dir = rt("sun_direction")
@@ -242,4 +270,5 @@ def _build_moon(b: NodeBuilder, w, mask, rt: RuntimeSockets):
     amp = b.math("Moon Amplitude", "MULTIPLY", with_shine.outputs[0], disc.outputs[0], col=16)
     amp_g = b.math("Moon Gain", "MULTIPLY", amp.outputs[0], MOON_GAIN, col=16)
     visible = b.math("Moon Above Horizon", "MULTIPLY", amp_g.outputs[0], mask, col=17)
-    return b.vmath("Moon Colour", "SCALE", tex.outputs["Color"], col=17, scale=visible.outputs[0]).outputs[0]
+    colour = b.vmath("Moon Colour", "SCALE", tex.outputs["Color"], col=17, scale=visible.outputs[0])
+    return colour.outputs[0], disc.outputs[0]

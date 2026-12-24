@@ -39,7 +39,7 @@ import bpy
 from ..constants import OWNED_PROP, Quality, owned_name
 from .cloudmodel import SkyState
 from .night_math import night_factor, star_peak, sun_elevation_deg
-from .night_nodes import PLANET_COLORS, PLANET_MAX_RADIANCE, build_night
+from .night_nodes import PLANET_COLORS, build_night
 from .nodebuilder import NodeBuilder
 from .runtime import runtime_socket
 from .skymodel import (
@@ -75,7 +75,7 @@ LIGHT_SAMPLE_MAP_PX = 512
 SKY_NODE = owned_name("Sky")  # the group node in the World
 SKY_TREE = owned_name("Sky Nodes")  # the group it holds, one per world
 BUILD_PROP = "skyscape_build"  # on the sky tree: what it was built as (layout version and tier)
-_LAYOUT = 3  # bump when the nodes change, so a sky from an older version is rebuilt
+_LAYOUT = 4  # bump when the nodes change, so a sky from an older version is rebuilt
 
 
 def sky_tree(world: "bpy.types.World | None") -> "bpy.types.ShaderNodeTree | None":
@@ -536,5 +536,5 @@ def world_runtime(
     for name in PLANET_COLORS:
         direction, magnitude = planets.get(name, ((0.0, 0.0, -1.0), None))
         values[f"planet_{name}_direction"] = tuple(float(c) for c in direction)
-        values[f"planet_{name}_strength"] = 0.0 if magnitude is None else min(star_peak(magnitude), PLANET_MAX_RADIANCE)
+        values[f"planet_{name}_strength"] = 0.0 if magnitude is None else star_peak(magnitude)
     return values

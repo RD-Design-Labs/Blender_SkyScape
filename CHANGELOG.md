@@ -12,9 +12,13 @@
 - Changed: solar time is gone. One Time button shows the time and opens the clock; a file saved in Solar mode keeps its moment.
 - Changed: Timelapse is a button. It turns Time into Start Time and End Time, each with its own clock. An End Time before the Start Time is
   the next day. Seven span presets fill in both times. A timelapse lasts 24 hours at most; older files are converted when opened.
-- Changed: a sharper built-in Milky Way (2048 x 1024, 0.4 MB) without the blurred copies of bright stars that ringed the real ones.
+- Changed: a sharper built-in Milky Way (2048 x 1024, 0.3 MB) without the blurred copies of bright stars that ringed the real ones.
 - New: Download High-Res Milky Way, under Moon & Night: NASA's 8192 x 4096 map (137 MB, once per Blender version), used by every sky from
-  then on. Size and Compression set how much it adds to a .blend file (about 20 MB by default).
+  then on. Size and Compression set how much it adds to a .blend file (about 18 MB by default).
+- Fixed: stars were stretched toward the celestial poles, and the brightest looked larger than the moon. Every star and planet is now a
+  round dot, the brightest less than half the moon's width, and sharp at any zoom.
+- Fixed: stars, planets and the Milky Way shone through the moon.
+- Fixed: the faint stars of the Milky Way map turned into rays that met at the celestial poles.
 - Clouds hide the sun, moon, stars and Milky Way: an overcast let 5% through, which left the sun shining in front of it. Thin high cloud still veils them.
 
 ## 0.1.1 (2026-12-23)

@@ -23,7 +23,8 @@ SOURCE_SIZE = (8192, 4096)
 SOURCE_MB = 137
 SIZES: dict[str, int] = {"8K": 8192, "4K": 4096, "2K": 2048}  # width in pixels
 COMPRESSION: dict[str, int] = {"LIGHT": 90, "BALANCED": 60, "STRONG": 30}  # Blender's quality number for DWAA
-_PREFIX = owned_name("Milky Way Map ")
+_COPY = "milkyway_even_"  # start of the converted copies' file names
+_PREFIX = owned_name("Milky Way High-Res ")  # a new name for each new way to convert: older files and folders hold older copies
 
 
 def data_dir(create: bool = False) -> str:
@@ -47,7 +48,7 @@ def _variant(size: str, compression: str) -> str:
 
 
 def variant_path(size: str, compression: str) -> str:
-    return os.path.join(data_dir(), f"milkyway_{_variant(size, compression).replace(' ', '_').lower()}.exr")
+    return os.path.join(data_dir(), f"{_COPY}{_variant(size, compression).replace(' ', '_').lower()}.exr")
 
 
 def is_map(path: str) -> bool:
@@ -62,22 +63,42 @@ def is_map(path: str) -> bool:
         bpy.data.images.remove(image)
 
 
-def _shrunk(image: "bpy.types.Image", width: int) -> "bpy.types.Image":
-    """A new image of ``width`` pixels whose pixels are the means of whole blocks of ``image``."""
+def even_grain(pixels: np.ndarray) -> np.ndarray:
+    """``pixels`` (height, width, channels of an equirectangular map) with each row smoothed along right ascension by as much as the
+    projection stretches it there, so that the finest detail is as wide as it is high on the sky.
+
+    The map has as many pixels in the short rows near a pole as at the equator. Faint stars a pixel wide show there as rays that
+    meet at the pole."""
+    height, width = pixels.shape[:2]
+    declination = (np.arange(height) + 0.5) / height * np.pi - np.pi / 2
+    sigma = 0.6 * np.sqrt(1.0 / np.cos(declination) ** 2 - 1.0)  # pixels; 0 at the equator
+    frequency = np.fft.rfftfreq(width)  # cycles per pixel
+    out = pixels.copy()
+    for rows in np.array_split(np.flatnonzero(sigma > 0.25), 32):  # in parts: the 8K map would need gigabytes at once
+        if len(rows):
+            keep = np.exp(-2.0 * (np.pi * sigma[rows, None] * frequency) ** 2)[:, :, None]
+            out[rows] = np.fft.irfft(np.fft.rfft(pixels[rows], axis=1) * keep, width, axis=1)
+    return out
+
+
+def _prepared(image: "bpy.types.Image", width: int) -> "bpy.types.Image":
+    """A new image of ``width`` pixels: the means of whole blocks of ``image``, with even grain."""
     full_w, full_h = image.size
     step = full_w // width
     pixels = np.empty(full_w * full_h * image.channels, np.float32)
     image.pixels.foreach_get(pixels)
-    small = pixels.reshape(full_h // step, step, width, step, image.channels).mean(axis=(1, 3))
+    pixels = pixels.reshape(full_h, full_w, image.channels)[:, :, :3]
+    if step > 1:
+        pixels = pixels.reshape(full_h // step, step, width, step, 3).mean(axis=(1, 3))
     rgba = np.ones((full_h // step, width, 4), np.float32)
-    rgba[:, :, :3] = small[:, :, :3]
+    rgba[:, :, :3] = even_grain(pixels)
     out = bpy.data.images.new(owned_name("Milky Way Conversion"), width, full_h // step, float_buffer=True, is_data=True)
     out.pixels.foreach_set(rgba.ravel())
     return out
 
 
 def convert(size: str, compression: str) -> bool:
-    """Write the copy for ``size`` and ``compression`` from the original (about 3 seconds). False when that is not possible."""
+    """Write the copy for ``size`` and ``compression`` from the original (about 5 seconds). False when that is not possible."""
     return write_copy(source_path(), variant_path(size, compression), SIZES[size], COMPRESSION[compression])
 
 
@@ -90,8 +111,7 @@ def write_copy(source: str, path: str, width: int, quality: int) -> bool:
         if tuple(images[0].size) != SOURCE_SIZE:
             return False
         images[0].colorspace_settings.name = "Non-Color"  # plain numbers: saving must not convert them to the file's working space
-        if width < SOURCE_SIZE[0]:
-            images.append(_shrunk(images[0], width))
+        images.append(_prepared(images[0], width))
         scene = bpy.data.scenes.new(owned_name("Milky Way Conversion"))  # the only place Blender takes these settings from
         options = scene.render.image_settings
         options.file_format, options.color_mode, options.color_depth = "OPEN_EXR", "RGB", "16"
@@ -159,7 +179,8 @@ def apply_map(tree: "bpy.types.ShaderNodeTree", size: str, compression: str, may
 
 def remove_files() -> None:
     """Delete the original and the converted copies. Skies keep the copy packed in their file."""
-    ours = [source_path(), *(variant_path(s, c) for s in SIZES for c in COMPRESSION)]
+    old = [variant_path(s, c).replace(_COPY, "milkyway_") for s in SIZES for c in COMPRESSION]  # made before the grain was evened
+    ours = [source_path(), *(variant_path(s, c) for s in SIZES for c in COMPRESSION), *old]
     for path in ours if data_dir() else []:
         if os.path.isfile(path):
             os.remove(path)

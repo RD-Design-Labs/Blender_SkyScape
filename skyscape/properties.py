@@ -79,7 +79,7 @@ def refresh_structure(settings, _context=None) -> None:
 
 
 def refresh_milky_way(settings, _context=None) -> None:
-    """Update callback of the Milky Way settings. Converts the downloaded map when this copy is new (about 3 seconds)."""
+    """Update callback of the Milky Way settings. Converts the downloaded map when this copy is new (about 5 seconds)."""
     handle = None if _quiet_depth else _handle_for(settings)
     if handle is not None:
         driver.show_milky_way(handle, settings)
@@ -209,7 +209,7 @@ class SkyScapeSettings(PropertyGroup):
     )
     milky_way_compression: EnumProperty(
         name="Compression", description="How strongly the Milky Way map is compressed in your .blend file. It does not change graphics memory",
-        items=[("LIGHT", "Light", "Best quality: about 44 MB at 8K"), ("BALANCED", "Balanced", "About 20 MB at 8K"), ("STRONG", "Strong", "Smallest: about 14 MB at 8K")],
+        items=[("LIGHT", "Light", "Best quality: about 37 MB at 8K"), ("BALANCED", "Balanced", "About 18 MB at 8K"), ("STRONG", "Strong", "Smallest: about 12 MB at 8K")],
         default="BALANCED", update=refresh_milky_way,
     )
 

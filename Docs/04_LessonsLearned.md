@@ -3,6 +3,15 @@
 Tagged entries for Blender and tooling surprises. grep by symptom or `[tag]`. Newest first.
 Format: `## [tag] Short title (YYYY-MM-DD)` then what happened, why, and what to do instead.
 
+## [equirect-pole] Anything a pixel wide in an equirectangular map is a ray at the pole (2026-12-23)
+Owner report: the Milky Way pinched at the celestial pole and stars were stretched toward it. The projection was right. A row at declination d has
+as many pixels as the equator for cos(d) of the length, so a round blob painted in pixels is 1/cos(d) times too narrow on the sky (Kochab: 3.7 to 1).
+NASA's 8K original widens its stars for this, but averaging square blocks down to 2K removes it. Now `milkyway_map.even_grain` smooths each row
+along right ascension, and the star map holds only WHICH star is near a pixel (direction and colour, sampled `Closest`): the shader draws the dot from
+the true angle. The direction image needs `use_half_precision = False`; half floats are 0.03 degrees apart, a dot's own width.
+Visible size comes from peak and width: a Gaussian of sigma s and peak P shows out to s*sqrt(2 ln(P/threshold)), so bright stars at sigma 0.12 degrees
+were about 1 degree across. Checked by eye at +3.5 stops: the rays do not show at normal exposure.
+
 ## [exr-dwaa] Storing a big HDR map small, and which writer works in Blender 5.0 (2026-12-23)
 NASA's 8192x4096 half-float Milky Way (137 MB) as DWAA EXR: quality 90 is 43.6 MB (2.9% RMS error), 60 is 20.4 MB (9.2%), 30 is 14.2 MB (14.3%),
 each about 2 to 5 s through `image.save_render(path, scene=scene)` with the scene's `image_settings`. WebP at quality 95 is 8 bit and took 61 s.

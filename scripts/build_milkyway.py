@@ -3,7 +3,7 @@
     blender --background --factory-startup --python scripts/build_milkyway.py -- path/to/milkyway_2020_8k.exr
 
 Source: NASA SVS "Deep Star Maps 2020", the address in ``skyscape.sky.milkyway_map.SOURCE_URL``. Output: 2048x1024 half float, DWAA,
-Linear Rec.709, celestial coordinates. Quality 15 is 437 KB with 10.6% RMS error; 60 is 840 KB with 7.6% and looks the same.
+Linear Rec.709, celestial coordinates. Quality 15 is 341 KB; 60 is 624 KB and looks the same.
 """
 
 import os
