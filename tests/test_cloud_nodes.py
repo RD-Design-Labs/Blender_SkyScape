@@ -14,7 +14,7 @@ from skyscape.sky.cloudmodel import CloudKind, CloudLayer, build_sky_state
 bpy = pytest.importorskip("bpy")
 
 from skyscape.sky.cloud_nodes import (  # isort: skip
-    DRIFT_FOLD, KIND_SHAPE, NO_SHADOW_KINDS, SUN_GAIN, SUN_SAMPLES, build_clouds, clouds_runtime,
+    DRIFT_FOLD, KIND_SHAPE, NO_SHADOW_KINDS, SUN_GAIN, SUN_SAMPLES, build_clouds, celestial_transmittance, clouds_runtime,
     layers_runtime, shadow_base_m, shadow_layers, shadow_values,
 )
 from skyscape.sky.cloudmodel import MAX_LAYERS  # isort: skip
@@ -57,11 +57,12 @@ def world():
         bpy.data.node_groups.remove(group)
 
 
-def _render_zenith(world, size=24, samples=4, fov_deg=60.0, seconds=0.0):
-    """Cycles render of the sky straight up at cloud clock ``seconds``. Camera right is world +X, image up is world -Y."""
+def _render_zenith(world, size=24, samples=4, fov_deg=60.0, seconds=0.0, sky=None, sun=SUN):
+    """Cycles render of the sky straight up at cloud clock ``seconds``. Camera right is world +X, image up is world -Y.
+    ``sky`` replaces ``WORLD_VALUES`` (another sun, moon or night), with ``sun`` the direction the clouds are lit from."""
     scene = bpy.data.scenes.new("cloud render")
     scene.world = world
-    write_runtime(scene, WORLD_VALUES | layers_runtime(*_shown.get(world.name, ((), "draft")), seconds, SUN) | clouds_runtime(seconds, SUN))  # the world reads the moment from the scene that renders
+    write_runtime(scene, (sky or WORLD_VALUES) | layers_runtime(*_shown.get(world.name, ((), "draft")), seconds, sun) | clouds_runtime(seconds, sun))  # the world reads the moment from the scene that renders
     scene.render.engine = "CYCLES"
     scene.cycles.samples = samples
     scene.cycles.device = "CPU"
@@ -233,6 +234,60 @@ def test_overcast_is_much_darker_than_clear_and_clouds_are_visible(world):
     _clouds(world, (_layer("stratus", coverage=1.0, altitude=800.0),), "standard")
     deck = _render_zenith(world)
     assert abs(deck.mean() - clear.mean()) > 0.05 * clear.mean()
+
+
+UP, DOWN = (0.0, 0.0, 1.0), (0.0, 0.0, -1.0)
+PARAMS = atmosphere_params(STATE, "draft", 0.0)
+SUN_OVERHEAD = world_runtime(UP, DOWN, IDENTITY, {}, PARAMS)
+MOON_OVERHEAD = world_runtime((0.0, 0.8, -0.6), UP, IDENTITY, {}, PARAMS)
+STARS_ONLY = world_runtime(DOWN, DOWN, IDENTITY, {}, PARAMS)
+
+
+@pytest.mark.parametrize("kind", ["stratus", "stratocumulus", "cumulus", "altostratus"])
+def test_an_overcast_hides_the_sun_disc(world, kind):
+    """The disc is about 300,000 times brighter than the sky: a layer that lets 5% of it through hides nothing."""
+    clear = _render_zenith(world, fov_deg=1.6, sky=SUN_OVERHEAD, sun=UP)
+    assert clear.max() > 1e5  # the disc is in view
+    _clouds(world, (_layer(kind, coverage=1.0),), "standard")
+    deck = _render_zenith(world, fov_deg=1.6, sky=SUN_OVERHEAD, sun=UP)
+    assert deck.max() < 1.05 * deck[0].max()  # the middle of the picture is no brighter than its edge
+
+
+def test_no_thin_patch_of_an_overcast_shows_the_sun_disc(world):
+    """The stratus noise leaves patches of about 60% density at full coverage: still far too thick to see the sun."""
+    for seed in range(1, 9):
+        _clouds(world, (_layer("stratus", coverage=1.0, altitude=800.0, seed=seed),), "standard")
+        deck = _render_zenith(world, size=16, fov_deg=1.6, sky=SUN_OVERHEAD, sun=UP)
+        assert float(deck.max()) < 1.3 * float(deck[0].max()), seed
+
+
+def test_celestial_transmittance_never_exceeds_what_the_cloud_lets_through():
+    for kind, shape in KIND_SHAPE.items():
+        opacity = shape[4]
+        alphas = [opacity * i / 100 for i in range(101)]
+        values = [celestial_transmittance(a, opacity) for a in alphas]
+        assert values[0] == 1.0 and values == sorted(values, reverse=True), kind
+        assert all(v <= 1.0 - a + 1e-12 or v < 1e-12 for a, v in zip(alphas, values, strict=True)), kind
+        if kind in NO_SHADOW_KINDS:
+            assert values[-1] > 0.05, kind  # thin high cloud only veils the sun
+        else:
+            assert values[-1] < 1e-8, kind
+
+
+def test_the_sun_still_shines_through_thin_high_cloud(world):
+    clear = _render_zenith(world, fov_deg=1.6, sky=SUN_OVERHEAD, sun=UP)
+    _clouds(world, (_layer("cirrostratus", coverage=1.0, altitude=9000.0),), "standard")
+    veiled = _render_zenith(world, fov_deg=1.6, sky=SUN_OVERHEAD, sun=UP)
+    assert 0.05 * clear.max() < veiled.max() < 0.9 * clear.max()
+
+
+@pytest.mark.parametrize(("sky", "sun", "fov_deg"), [(MOON_OVERHEAD, (0.0, 0.8, -0.6), 1.6), (STARS_ONLY, DOWN, 60.0)], ids=["moon", "stars"])
+def test_an_overcast_hides_the_moon_and_the_stars(world, sky, sun, fov_deg):
+    clear = _render_zenith(world, fov_deg=fov_deg, sky=sky, sun=sun)
+    _clouds(world, (_layer("stratus", coverage=1.0, altitude=800.0),), "standard")
+    deck = _render_zenith(world, fov_deg=fov_deg, sky=sky, sun=sun)
+    assert clear.max() > 0.01
+    assert deck.max() < 1e-3 * clear.max() + 1.05 * np.median(deck)
 
 
 def test_the_shadow_material_reads_one_texture_per_layer(ui_scene):

@@ -9,6 +9,7 @@
 - Changed: Randomize also picks a Sky Condition unless Condition or Layers is locked, and the panel shows the sky's current wind,
   visibility and haze.
 - Changed: a shorter Place panel, with coordinates, elevation and time zone under Manual; lock buttons show open or closed locks.
+- Clouds hide the sun, moon, stars and Milky Way: an overcast let 5% through, which left the sun shining in front of it. Thin high cloud still veils them.
 
 ## 0.1.1 (2026-12-23)
 A speed release.

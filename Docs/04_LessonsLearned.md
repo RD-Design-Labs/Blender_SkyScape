@@ -412,3 +412,10 @@ reference to scene data is stale, and reading one **crashes** Blender (access vi
 ## [test] [gui] A GUI test script that quits Blender overwrites the user's recovery file (2026-12-23)
 `wm.quit_blender` writes `quit.blend` into the shared temp folder, which is what File > Recover > Last Session opens. Give the test
 process its own `TEMP` and `TMP`, and leave with `os._exit(0)`.
+
+## [clouds] [sun] Compositing by alpha does not hide the sun disc (2026-12-23)
+The owner saw the sun, moon and Milky Way "in front of" the clouds. The order was right; the disc is about 300,000 times brighter than
+the sky, so the 5% a 95% opaque stratus lets through was still 5,000 times brighter than the cloud. Clouds now go over the plain sky, and the
+light of the disc, moon and stars is added after them, dimmed by `cloud_nodes.celestial_transmittance` (exponential, by cloud kind).
+A first formula that used only alpha failed: a 60% dense patch of an overcast has the alpha of cirrus. Test the disc at several seeds.
+Measuring trap: switching `image_settings.file_format` to PNG and back to OPEN_EXR leaves `color_depth` at 16, which clips at 65504: set "32".

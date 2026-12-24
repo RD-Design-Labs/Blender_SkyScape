@@ -6,7 +6,8 @@ the group (every node tagged ``skyscape_owned``, named ``SkyScape <Name>``; ``sk
     Texture Coordinate -> Sky Colour (group Sky Table Lookup <key>: Direction, Sun Direction, Fade -> Colour, no disc)
         -> Sky With Disc (camera rays add the sun disc, RT sun_disc_bottom_rgb to RT sun_disc_top_rgb)
         -> Night Mix (ADD, factor RT night_factor)
-        -> Moon Add -> (cloud layers, cloud_nodes) -> Outputs
+        -> Moon Add -> Outputs; with clouds (cloud_nodes) the layers go over Sky Colour instead, and the disc, night and
+           moon are added after them, dimmed by the cloud
     Texture Coordinate -> Celestial X/Y/Z (dot with RT celestial_x/y/z) -> Stars, Milky Way, planets -> Night Colour -/
     Texture Coordinate -> Moon (disc shaded by RT sun_direction and RT moon_direction) -/
 
@@ -74,7 +75,7 @@ LIGHT_SAMPLE_MAP_PX = 512
 SKY_NODE = owned_name("Sky")  # the group node in the World
 SKY_TREE = owned_name("Sky Nodes")  # the group it holds, one per world
 BUILD_PROP = "skyscape_build"  # on the sky tree: what it was built as (layout version and tier)
-_LAYOUT = 1  # bump when the nodes change, so a sky from an older version is rebuilt
+_LAYOUT = 2  # bump when the nodes change, so a sky from an older version is rebuilt
 
 
 def sky_tree(world: "bpy.types.World | None") -> "bpy.types.ShaderNodeTree | None":
