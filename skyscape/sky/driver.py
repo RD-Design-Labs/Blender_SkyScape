@@ -351,7 +351,9 @@ def update_sky_time(
     image = world_table(handle.world)
     if image is not None:
         ensure_tiles(image, _elevation_rad(frame.sun_direction))  # nothing to do on a full table
-    clouds = layers_runtime(state.layers, settings.quality, frame.simulated_seconds, frame.sun_direction)
+    camera = handle.user_scene.camera
+    height_m = float(camera.matrix_world.translation.z) if camera is not None else 0.0
+    clouds = layers_runtime(state.layers, settings.quality, frame.simulated_seconds, frame.sun_direction, height_m)
     clouds |= clouds_runtime(frame.simulated_seconds, frame.sun_direction)
     write_runtime(handle.user_scene, world_values | clouds)
     if handle.sun is not None:  # the lamp and compass first: a broken shadow plane must never stop the light following the sun

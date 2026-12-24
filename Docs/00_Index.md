@@ -7,6 +7,7 @@
 | Performance pass | `Done/performance-pass-prompt.md`, numbers in `05_Testing.md` | Done, owner approved the look 2026-12-23, merged to `main`; RTX 3080 run: Standard at 60 fps |
 | UI cleanup and clock dial | `superpowers/specs/2026-12-23-ui-cleanup-design.md` | Done, owner approved 2026-12-23, merged to `main` (plan `superpowers/plans/2026-12-23-ui-cleanup.md`) |
 | Time panel and high-res Milky Way | `superpowers/specs/2026-12-23-time-panel-and-milky-way-design.md` | Done, owner approved 2026-12-23, merged to `main` (plan `superpowers/plans/2026-12-23-time-panel-and-milky-way.md`) |
+| Cloud horizon and cloud height | `04_LessonsLearned.md` `[horizon]`, numbers in `05_Testing.md` | On `bugfix/cloud-horizon-gap`, waiting for the owner's look |
 
 ## Documents
 | File | What it is |
@@ -42,7 +43,7 @@ skyscape/                 the extension (zip root for Blender Extensions)
   sky/                    scene_setup.py (bpy: create_sky, remove_sky, find_owned; tag-based ownership), lighting.py (air mass, spectral-band sun irradiance, CCT, kelvin_to_rgb, softness, diffuse share), pure Python
                           world_nodes.py (bpy: build_world: the World itself holds 3 nodes, the rest is in the SkyScape Sky group; world_runtime, atmosphere_params, working_space_xyz_to_rgb (D65 XYZ to the file's working space via the bundled OCIO; prints a SkyScape: line on a fallback), table_is_filled/world_table: sky table lookup group per atmosphere and working space, camera-only sun disc drawn like Cycles (bottom-top ramp, Earth-limb cut), + night mix; per-frame values from runtime attributes), night_nodes.py (bpy: star map bake, Milky Way, moon, planets),
                           cloudnoise.py (the tileable 1024x1024 cloud noise, and the pre-warped copy for shadows; same spread as Blender's Noise Texture; pure, no bpy)
-                          cloud_nodes.py (bpy: noise images, density groups, build_clouds with 1/3/6 sun samples per tier; layers_runtime/shadow_values: all per-layer maths on the CPU, so weather sliders and time edit no node),
+                          cloud_nodes.py (bpy: noise images, density groups, build_clouds with 1/3/6 sun samples and 1/4/6 heights per tier; layers follow the curved Earth to the horizon, seen from the scene camera's height; layers_runtime/shadow_values: all per-layer maths on the CPU, so weather sliders and time edit no node),
                           table_image.py (bpy: the sky-table image; only the tiles the sun needs are computed at once, a worker thread fills the rest when the sliders rest, complete_tables before a render),
                           sun_light.py (bpy: apply_sun_light, SunOverrides, SUN_ENERGY_PER_W_M2 calibration), shadow_plane.py (bpy: build/update the cloud-shadow plane; its material reads one texture per casting layer and values stored on the plane's own corners)
                           runtime.py (bpy: per-frame values as raw custom properties scene["skyscape_rt_<field>"]: FIELDS, write_runtime (only changed values), clear_runtime, runtime_socket = a View Layer Attribute node; moving through time edits no node)
@@ -71,6 +72,7 @@ scripts/validate_light_curve.py, render_validation_matrix.py, safety_check.py  d
 scripts/smoke_installed.py  dev-only: smoke path against the installed extension zip in a clean profile
 scripts/render_world_frames.py   dev-only: renders the day/golden/blue/night review frames
 scripts/render_cloud_sweep.py   dev-only: renders the Sky Condition sweep
+scripts/render_cloud_horizon.py   dev-only: the horizon under clouds, night (Milky Way exposure), day and golden hour, from any camera height
 run_tests.py              runs pytest inside Blender
 run_tests_local.ps1       Windows wrapper that supplies the mandatory Blender flags
 link_blender.ps1          junctions skyscape/ into every installed Blender 5.0+ and enables it (see 05_Testing.md)

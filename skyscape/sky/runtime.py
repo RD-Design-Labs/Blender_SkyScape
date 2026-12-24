@@ -16,8 +16,12 @@ The sky's clouds are here too, not in node sockets, so the weather sliders edit 
 every pixel (wind drift, rotation, evolution, threshold) is already worked out. Per layer slot ``i``, for ``cloud_nodes``:
 ``cloud<i>_u``, ``cloud<i>_v`` (x, y, constant: the noise image coordinate, in repeats, is their dot product with
 (east m, north m, 1)); ``cloud<i>_base``, ``cloud<i>_fine`` (weights of the noise's R and G, and a constant; coarse and
-fine); ``cloud<i>_sheet`` (altitude m, opacity, warp in repeats); ``cloud<i>_step`` (step toward the sun in repeats, for
-self-shadow). Keep the fields few: EEVEE searches a table for each attribute at each pixel.
+fine); ``cloud<i>_sheet`` (metres above the camera, opacity, warp in repeats); ``cloud<i>_step`` (step toward the sun in
+repeats, for self-shadow); ``cloud<i>_far`` (the density distant cloud
+settles to; how fast its gaps close at a slant, metres; and how soon it settles, per square metre of distance);
+``cloud<i>_air`` (haze in front of the layer, per metre; ln of the mean share of starlight distant cloud lets through, and
+its growth at a slant, metres); ``cloud<i>_height`` (thickness m times the Earth's radius m, longest step between two
+heights in m, how much the density falls from base to top). Keep the fields few: EEVEE searches a table for each attribute at each pixel.
 """
 
 from collections.abc import Mapping
@@ -45,7 +49,7 @@ FIELDS: dict[str, int] = {
     "table_fade_per_rad": 1,
     "earth_limb_rad": 1,
 }
-LAYER_FIELDS = ("u", "v", "base", "fine", "sheet", "step")
+LAYER_FIELDS = ("u", "v", "base", "fine", "sheet", "step", "far", "air", "height")
 for _slot in range(MAX_LAYERS):
     for _field in LAYER_FIELDS:
         FIELDS[f"cloud{_slot}_{_field}"] = 3

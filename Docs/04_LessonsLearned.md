@@ -195,7 +195,7 @@ flipping either texture axis drops it from above 0.8 to 0.18 and 0.56.
 
 ## [clouds] Procedural cloud sheets in a world shader (2026-12-11)
 A cloud layer is a flat sheet: `P = direction * altitude / direction.z`, so cloud size follows perspective and the horizon needs a fade
-(smoothstep on direction.z, 0.02 to 0.15). Noise 4D `Fac` is only about 0.5 +- 0.1, so a coverage threshold on it alone gives faint, patchy cloud: stretch
+(smoothstep on direction.z, 0.02 to 0.15; replaced 2026-12-24, see the curved-layer entry at the end). Noise 4D `Fac` is only about 0.5 +- 0.1, so a coverage threshold on it alone gives faint, patchy cloud: stretch
 it (x2.2) first, then threshold with slope -0.7 per unit coverage, and ramp the threshold down over 0.8-1.0 for overcast. Coverage 0 needs an explicit
 guard (`clamp(coverage*20)`) or the noise still lets some density through. Cloud brightness must be in the Nishita node's scale (zenith about 2 per channel):
 constant ambient colours came out far darker than the sky, so shaded cloud now multiplies the Atmosphere colour by a tint and the sun-lit part adds
@@ -442,3 +442,16 @@ the sky, so the 5% a 95% opaque stratus lets through was still 5,000 times brigh
 light of the disc, moon and stars is added after them, dimmed by `cloud_nodes.celestial_transmittance` (exponential, by cloud kind).
 A first formula that used only alpha failed: a 60% dense patch of an overcast has the alpha of cirrus. Test the disc at several seeds.
 Measuring trap: switching `image_settings.file_format` to PNG and back to OPEN_EXR leaves `color_depth` at 16, which clips at 65504: set "32".
+
+## [clouds] [horizon] Layers that reach the horizon, and clouds with height (2026-12-24)
+The old horizon fade made every layer transparent below 1.1 degrees and thin up to 8.6: by day it passed for haze, but at a Milky Way exposure it was a bright
+strip under a solid overcast. A layer is now met on the curved Earth (`rise (2R + rise) / (R z + sqrt((R z)^2 + rise (2R + rise)))`, this form does not cancel in 32-bit
+floats), so it reaches the horizon 80 to 340 km away. What the fade had also hidden needs its own answer: (1) far features are smaller than a pixel, so the density
+settles to the pattern's mean (closed form of a clamped normal, checked on the noise); (2) gaps close at a slant, because clouds have depth; (3) haze may only
+change the cloud's COLOUR, never its alpha, or the stars come back. The light of the stars through far cloud is the mean of the transmittance over the
+pattern, not the transmittance of the mean alpha: the latter blacks out every star at a cover of 15%.
+Height: the ray reads the field at 1/4/6 heights (Draft/Standard/High) in the layer, thresholded higher toward the top. More than about 0.3 features sideways between two
+heights and the silhouette falls apart into stacked plates; a taper linear in height gives cones, the square of the height gives domes. Stretching the pattern in
+screen space instead would have separated clouds from their shadows and wind. The heights share the warp of the base (one read each).
+The camera's height comes from the scene camera when the sky updates (frame change or any setting), like the shadow plane: the free viewport is not followed.
+`run_tests_local.ps1` drops `-k`: select tests by node id. Its summary line is the only proof of a finished run (test names contain "failed").

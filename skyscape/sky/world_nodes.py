@@ -75,7 +75,7 @@ LIGHT_SAMPLE_MAP_PX = 512
 SKY_NODE = owned_name("Sky")  # the group node in the World
 SKY_TREE = owned_name("Sky Nodes")  # the group it holds, one per world
 BUILD_PROP = "skyscape_build"  # on the sky tree: what it was built as (layout version and tier)
-_LAYOUT = 4  # bump when the nodes change, so a sky from an older version is rebuilt
+_LAYOUT = 6  # bump when the nodes change, so a sky from an older version is rebuilt
 
 
 def sky_tree(world: "bpy.types.World | None") -> "bpy.types.ShaderNodeTree | None":
