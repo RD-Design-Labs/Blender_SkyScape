@@ -15,7 +15,8 @@ bpy = pytest.importorskip("bpy")
 
 from skyscape.sky.cloud_nodes import (  # isort: skip
     DRIFT_FOLD, KIND_SHAPE, NO_SHADOW_KINDS, SUN_GAIN, SUN_SAMPLES, build_clouds, celestial_transmittance, clouds_runtime,
-    layers_runtime, shadow_base_m, shadow_layers, shadow_values,
+    layer_distance_m, layers_runtime, shadow_base_m, shadow_layers, shadow_values,
+    slant_cover,
 )
 from skyscape.sky.cloudmodel import MAX_LAYERS  # isort: skip
 from skyscape.sky import cloudnoise  # isort: skip
@@ -57,12 +58,13 @@ def world():
         bpy.data.node_groups.remove(group)
 
 
-def _render_zenith(world, size=24, samples=4, fov_deg=60.0, seconds=0.0, sky=None, sun=SUN):
+def _render_zenith(world, size=24, samples=4, fov_deg=60.0, seconds=0.0, sky=None, sun=SUN, elevation_deg=90.0, extra=None):
     """Cycles render of the sky straight up at cloud clock ``seconds``. Camera right is world +X, image up is world -Y.
+    ``extra`` overrides single runtime values. With ``elevation_deg`` below 90 the camera looks north at that elevation instead, with the image upright.
     ``sky`` replaces ``WORLD_VALUES`` (another sun, moon or night), with ``sun`` the direction the clouds are lit from."""
     scene = bpy.data.scenes.new("cloud render")
     scene.world = world
-    write_runtime(scene, (sky or WORLD_VALUES) | layers_runtime(*_shown.get(world.name, ((), "draft")), seconds, sun) | clouds_runtime(seconds, sun))  # the world reads the moment from the scene that renders
+    write_runtime(scene, (sky or WORLD_VALUES) | layers_runtime(*_shown.get(world.name, ((), "draft")), seconds, sun) | clouds_runtime(seconds, sun) | (extra or {}))  # the world reads the moment from the scene that renders
     scene.render.engine = "CYCLES"
     scene.cycles.samples = samples
     scene.cycles.device = "CPU"
@@ -75,7 +77,7 @@ def _render_zenith(world, size=24, samples=4, fov_deg=60.0, seconds=0.0, sky=Non
     cd.angle = math.radians(fov_deg)
     cam = bpy.data.objects.new("cloud cam", cd)
     scene.collection.objects.link(cam)
-    cam.rotation_euler = (math.pi, 0.0, 0.0)
+    cam.rotation_euler = (math.pi if elevation_deg == 90.0 else math.radians(90.0 + elevation_deg), 0.0, 0.0)
     scene.camera = cam
     path = os.path.join(tempfile.mkdtemp(prefix="skyscape_cloud_"), "r.exr")
     scene.render.filepath = path
@@ -288,6 +290,102 @@ def test_an_overcast_hides_the_moon_and_the_stars(world, sky, sun, fov_deg):
     deck = _render_zenith(world, fov_deg=fov_deg, sky=sky, sun=sun)
     assert clear.max() > 0.01
     assert deck.max() < 1e-3 * clear.max() + 1.05 * np.median(deck)
+
+
+# ---------------------------------------------------------------- the horizon
+
+
+@pytest.mark.parametrize("kind", ["stratus", "altostratus", "stratocumulus"])
+def test_an_overcast_hides_the_stars_down_to_the_horizon(world, kind):
+    """The layer follows the curved Earth down to the horizon: no strip of Milky Way is left between them."""
+    view = {"size": 48, "samples": 16, "fov_deg": 10.0, "sky": STARS_ONLY, "sun": DOWN, "elevation_deg": 5.0}  # 0 to 10 degrees up
+    clear = _render_zenith(world, **view)
+    _clouds(world, (_layer(kind, coverage=1.0, altitude=1500.0),), "standard")
+    deck = _render_zenith(world, **view)
+    clear_rows, rows = clear.mean(axis=1)[:-2], deck.mean(axis=1)[:-2]  # the last rows touch the ground
+    assert clear_rows.min() > 1e-4
+    assert (rows / clear_rows).max() < 0.05
+
+
+def test_stars_shine_between_scattered_far_clouds(world):
+    """Far cloud is drawn as its average: it must dim the stars by the light its patches let through on average, not like
+    one even sheet, which would hide them at a cover of 15%."""
+    view = {"size": 32, "samples": 16, "fov_deg": 1.0, "sky": STARS_ONLY, "sun": DOWN, "elevation_deg": 8.0}
+    clear = _render_zenith(world, **view).mean()
+    layer = CloudLayer("cumulus", 1500.0, 1.0, 0.45, 0.0, 0.0, 11)  # no depth: no gap closes at a slant
+    _clouds(world, (layer,), "standard")
+    values = layers_runtime((layer,), "standard", 0.0, DOWN)
+    mean, slant, _scale = values["cloud0_far"]
+    settled = {"cloud0_far": (mean, slant, 1.0)}  # settled at any distance: the average alone
+    share = _render_zenith(world, **view, extra=settled).mean() / clear
+    assert 0.1 < mean < 0.25
+    # the reference is measured on the noise itself: a patch's thin edges block starlight too, so it is less than 1 - mean
+    noise, (r, g, level) = cloudnoise.build_noise(), values["cloud0_base"]
+    density = np.clip(noise[..., 0] * r + noise[..., 1] * g + level, 0.0, 1.0)[::8, ::8]
+    expected = np.mean([celestial_transmittance(float(d), KIND_SHAPE["cumulus"][4]) for d in density.ravel()])
+    assert share == pytest.approx(expected, abs=0.05)
+
+
+def test_layer_distance_is_where_the_ray_meets_the_curved_layer():
+    """Against the law of cosines: the point found lies on the sphere of the layer, from the ground and from a height."""
+    radius = 6371000.0
+    for height, altitude in ((0.0, 500.0), (0.0, 9000.0), (700.0, 1500.0)):
+        for elevation in (0.0, 0.5, 3.0, 20.0, 90.0):
+            sine = math.sin(math.radians(elevation))
+            d = layer_distance_m(altitude - height, sine)
+            r = radius + height
+            assert math.sqrt(r * r + d * d + 2.0 * r * d * sine) - radius == pytest.approx(altitude, abs=1.5)
+    assert layer_distance_m(1500.0, 0.0) == pytest.approx(138.3e3, rel=0.01)  # sqrt(2 R h): the textbook horizon distance
+
+
+def test_a_higher_camera_is_nearer_to_the_layers_down_to_half_way():
+    low, high = _layer(altitude=1500.0), _layer("altocumulus", altitude=4000.0)
+
+    def rises(height):
+        values = layers_runtime((low, high), "standard", 0.0, SUN, camera_height_m=height)
+        return [values[f"cloud{i}_sheet"][0] for i in range(2)]
+
+    assert rises(0.0) == [1500.0, 4000.0]
+    assert rises(600.0) == [900.0, 3400.0]
+    assert rises(1400.0) == [750.0, 2600.0]  # past half way to a layer its sheet keeps that distance
+    assert rises(9000.0) == [750.0, 2000.0]
+
+
+@pytest.mark.parametrize("coverage", [0.1, 0.45, 0.85, 1.0])
+@pytest.mark.parametrize("kind", ["cumulus", "altocumulus", "stratus"])
+def test_far_cloud_has_the_mean_density_of_the_pattern(kind, coverage):
+    """Measured on the noise itself (base octaves; Draft has the least fine detail the formula has to stand for)."""
+    values = layers_runtime((_layer(kind, coverage=coverage),), "draft", 0.0, SUN)
+    noise, (r, g, level) = cloudnoise.build_noise(), values["cloud0_base"]
+    measured = np.clip(noise[..., 0] * r + noise[..., 1] * g + level, 0.0, 1.0).mean()
+    mean, slant_depth, _scale = values["cloud0_far"]
+    assert mean == pytest.approx(measured, abs=0.02)
+    covers = [slant_cover(mean, slant_depth, math.sin(math.radians(e))) for e in (90.0, 10.0, 3.0, 1.2)]
+    assert mean <= covers[0] and covers == sorted(covers) and covers[-1] <= 1.0  # seen edge-on, clouds hide their gaps
+
+
+def test_the_driver_passes_the_cameras_height(ui_scene):
+    from skyscape.sky import driver
+    from skyscape.sky.scene_setup import find_owned
+
+    ui_scene.skyscape.condition = 0.6
+    bpy.ops.skyscape.create_sky()
+    handle = find_owned(bpy.context)
+    data = bpy.data.cameras.new("height cam")
+    camera = bpy.data.objects.new("height cam", data)
+    try:
+        ui_scene.collection.objects.link(camera)
+        ui_scene.camera = camera
+        ui_scene.view_layers[0].update()
+        driver.update_sky_time(handle, ui_scene.skyscape)
+        ground = ui_scene["skyscape_rt_cloud0_sheet"][0]
+        camera.location.z = 100.0
+        ui_scene.view_layers[0].update()
+        driver.update_sky_time(handle, ui_scene.skyscape)
+        assert ui_scene["skyscape_rt_cloud0_sheet"][0] == pytest.approx(ground - 100.0, abs=0.01)
+    finally:
+        bpy.data.objects.remove(camera)
+        bpy.data.cameras.remove(data)
 
 
 def test_the_shadow_material_reads_one_texture_per_layer(ui_scene):
