@@ -283,7 +283,20 @@ Rendered viewport (`scripts/benchmark_viewport.py`, `scratch/Tester_001_copy.ble
 
 A 40-frame Standard timelapse gives the same median on OpenGL and Vulkan, in both scene modes (100 to 103 ms). Hardest view tried (low
 and wide over open ground, Vulkan): about 330 ms per time step and 380 ms per condition step; turning the view there takes about 58 ms.
-Not measured: the RTX desktop.
+
+RTX 3080 desktop, Blender 5.1.2, 30 frames, run by the owner while another GPU job was running:
+
+| Row | median | p95 |
+|---|---|---|
+| scene alone | 16.6 ms | 37.1 ms |
+| Draft, clouds moving | 16.4 ms | 17.7 ms |
+| Standard, clouds moving | 16.5 ms | 18.8 ms |
+| High, clouds moving | 16.4 ms | 18.6 ms |
+| Timelapse Standard | 15.7 ms (64 fps) | 79.3 ms |
+
+Every row equals the scene alone at about 60 fps, so a 60 Hz display limit probably hides the real cost. The target (Standard at
+30 fps) is met on the median. At least two of the 30 timelapse frames took 79 ms or more; cause not isolated (the other job, or sky
+table tiles filling early in a timelapse). There is no desktop run of the old version to compare with.
 
 Look (`renders/perf-pass/`, Cycles on the CPU, top row `main`, bottom row branch, condition 0.2 / 0.4 / 0.6 / 0.8): the clouds and
 shadows are arranged differently for the same seed; coverage, character and softness match by eye. **Owner signed off 2026-12-23.**
