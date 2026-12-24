@@ -326,6 +326,27 @@ def test_stars_shine_between_scattered_far_clouds(world):
     assert share == pytest.approx(expected, abs=0.05)
 
 
+def _patch_height(world, thickness_m, elevation_deg):
+    """Height, in pixels, of the unbroken vertical run of cloud an average cloud pixel is part of."""
+    runs = []
+    for seed in (3, 11):
+        view = {"size": 96, "samples": 4, "fov_deg": 12.0, "sky": STARS_ONLY, "sun": DOWN, "elevation_deg": elevation_deg}
+        clear = _render_zenith(world, **view)
+        _clouds(world, (CloudLayer("cumulus", 1500.0, thickness_m, 0.4, 0.0, 0.0, seed),), "standard")
+        hidden = _render_zenith(world, **view) < 0.5 * clear
+        build_world(world, STATE, "draft")  # clear again
+        for column in hidden.T:
+            edges = np.flatnonzero(np.diff(np.concatenate(([0], column.astype(int), [0]))))
+            runs.extend(edges[1::2] - edges[::2])
+    runs = np.array(runs, dtype=float)
+    return float((runs**2).sum() / runs.sum())
+
+
+def test_clouds_have_height_low_in_the_sky(world):
+    """Seen from the side a cloud stands up from its sheet: without depth it is only a streak."""
+    assert _patch_height(world, 900.0, 12.0) > 1.4 * _patch_height(world, 1.0, 12.0)
+
+
 def test_layer_distance_is_where_the_ray_meets_the_curved_layer():
     """Against the law of cosines: the point found lies on the sphere of the layer, from the ground and from a height."""
     radius = 6371000.0

@@ -2,6 +2,8 @@
 
 Each layer is a sheet that follows the curved Earth at its cloud-base altitude (``layer_distance_m``), so it comes down to
 the horizon, 80 to 340 km away. A camera above the ground is nearer to it, down to half way (``MIN_RISE_SHARE``).
+Clouds have height: the ray also reads the pattern at a few heights inside the layer (``HEIGHT_SAMPLES``), where only the
+denser cores reach, so a cloud has a flat base and a narrower, brighter top, and does not squash into a streak low in the sky.
 Three things happen with distance: features too small to see settle to the pattern's mean density; its gaps close, because
 clouds have depth and are seen edge-on; and the cloud takes on the colour of the sky in front of it. The last is colour
 only: far cloud hides the stars and the Milky Way like near cloud.
@@ -16,6 +18,7 @@ Node groups (all tagged ``skyscape_owned``), one set per quality tier, shared by
 
 * ``SkyScape Cloud Density <quality>``: a noise coordinate and the layer's values -> Density. ``... Soft`` leaves out the fine
   octaves, for the samples toward the sun, where they cannot be seen.
+* ``SkyScape Cloud Height Density``: the field at a coordinate already warped, in one read, for the heights inside a layer.
 * ``SkyScape Cloud Shadow Density``: the same field without the fine octaves in a single texture read, for the shadow plane.
 * ``SkyScape Cloud Layer <quality>``: one layer, with exactly the tier's number of samples toward the sun: the GPU
   evaluates every node it is given, so a sample that a tier does not use is not built.
@@ -44,6 +47,10 @@ from .runtime import FIELDS, LAYER_FIELDS, attribute_name, runtime_socket
 Vec3 = tuple[float, float, float]
 
 SUN_SAMPLES: dict[str, int] = {"draft": 1, "standard": 3, "high": 6}
+HEIGHT_SAMPLES: dict[str, int] = {"draft": 1, "standard": 4, "high": 6}  # reads above the base of a layer
+TOP_TAPER = 0.18  # how much denser (stretched noise) the pattern must be at the top of a layer than at its base to be cloud
+HEIGHT_SPAN = 0.95  # a cloud stands up at most about this many times its feature size, seen from the side
+HEIGHT_STEP = 0.3  # and between two heights a ray moves at most this many features sideways: more, and they show as plates
 NOISE_OCTAVES: dict[str, int] = {"draft": 4, "standard": 6, "high": 8}  # the octave count whose contrast each tier keeps
 FINE_DETAIL: dict[str, bool] = {"draft": False, "standard": True, "high": True}
 SUN_GAIN = 5.0  # sunlit cloud radiance added to the shaded colour, in the Nishita node's scale (zenith sky about 2 per channel)
@@ -60,6 +67,7 @@ FINE_EVOLUTION = 3.0  # small features evolve this much faster
 NOISE_IMAGE = owned_name("Cloud Noise")
 SHADOW_NOISE_IMAGE = owned_name("Cloud Shadow Noise")
 DENSITY_GROUP = owned_name("Cloud Density")
+HEIGHT_DENSITY_GROUP = owned_name("Cloud Height Density")
 SHADOW_DENSITY_GROUP = owned_name("Cloud Shadow Density")
 LAYER_GROUP = owned_name("Cloud Layer")
 CLOUD_PREFIX = owned_name("Cloud ")
@@ -173,11 +181,21 @@ def _field(b: NodeBuilder, tag: str, image: "bpy.types.Image", uv, weights, col:
 def shadow_density_group() -> "bpy.types.ShaderNodeTree":
     """The density field for the shadow plane: one read of the noise that is already warped. The shadow pass runs it for
     every shadow-map texel the plane covers, so nothing that is the same for a whole layer may be computed here."""
-    image = noise_image(SHADOW_NOISE_IMAGE)
-    existing = bpy.data.node_groups.get(SHADOW_DENSITY_GROUP)
+    return _single_read_group(SHADOW_DENSITY_GROUP, SHADOW_NOISE_IMAGE)
+
+
+def height_density_group() -> "bpy.types.ShaderNodeTree":
+    """The density field at a coordinate that is already warped, one read: for the heights inside a layer, which share the
+    warp of its base (it hardly changes over a cloud's height, and reading it again doubled their cost)."""
+    return _single_read_group(HEIGHT_DENSITY_GROUP, NOISE_IMAGE)
+
+
+def _single_read_group(name: str, image_name: str) -> "bpy.types.ShaderNodeTree":
+    image = noise_image(image_name)
+    existing = bpy.data.node_groups.get(name)
     if existing is not None and existing.get(OWNED_PROP):
         return existing
-    group = _new_group(SHADOW_DENSITY_GROUP, [("Coordinate", _V3, (0.0, 0.0, 0.0)), *_inputs(("base",))], [("Density", "NodeSocketFloat")])
+    group = _new_group(name, [("Coordinate", _V3, (0.0, 0.0, 0.0)), *_inputs(("base",))], [("Density", "NodeSocketFloat")])
     b = NodeBuilder(group)
     gi = b.add("NodeGroupInput", "Inputs", 0)
     go = b.add("NodeGroupOutput", "Outputs", 5)
@@ -194,8 +212,10 @@ def density_group(quality: Quality, soft: bool = False) -> "bpy.types.ShaderNode
     image = noise_image()
     existing = bpy.data.node_groups.get(name)
     if existing is not None and existing.get(OWNED_PROP):
-        return existing
-    group = _new_group(name, [("Coordinate", _V3, (0.0, 0.0, 0.0)), ("Warp", "NodeSocketFloat", 0.0), *_inputs(("base", "fine"))], [("Density", "NodeSocketFloat")])
+        if "Warped" in existing.interface.items_tree:
+            return existing
+        bpy.data.node_groups.remove(existing)  # from a file saved by an older version, like the layer group
+    group = _new_group(name, [("Coordinate", _V3, (0.0, 0.0, 0.0)), ("Warp", "NodeSocketFloat", 0.0), *_inputs(("base", "fine"))], [("Density", "NodeSocketFloat"), ("Warped", _V3)])
     b = NodeBuilder(group)
     gi = b.add("NodeGroupInput", "Inputs", 0)
     go = b.add("NodeGroupOutput", "Outputs", 9)
@@ -211,6 +231,7 @@ def density_group(quality: Quality, soft: bool = False) -> "bpy.types.ShaderNode
     centred = b.vmath("Warp Centred", "SUBTRACT", warp_xy.outputs[0], (0.5, 0.5, 0.0), col=4)
     moved = b.vmath("Warp Offset", "SCALE", centred.outputs[0], col=5, scale=i["Warp"])
     warped = b.vmath("Warped Coordinate", "ADD", uv, moved.outputs[0], col=5)
+    b.link(warped.outputs[0], go.inputs["Warped"])
 
     total = _field(b, "Base", image, warped.outputs[0], i["Base"], 6)
     if fine:
@@ -237,7 +258,7 @@ def layer_group(quality: Quality) -> "bpy.types.ShaderNodeTree":
     name = f"{LAYER_GROUP} {quality}"
     existing = bpy.data.node_groups.get(name)
     if existing is not None and existing.get(OWNED_PROP):
-        if _label("air") in existing.interface.items_tree:
+        if _label("height") in existing.interface.items_tree:
             return existing
         bpy.data.node_groups.remove(existing)  # from a file saved by an older version; every sky is rebuilt on load
     F, V, C = "NodeSocketFloat", _V3, "NodeSocketColor"
@@ -295,6 +316,38 @@ def layer_group(quality: Quality) -> "bpy.types.ShaderNodeTree":
     for field, axis in (("u", "X"), ("v", "Y")):
         b.link(b.vmath(f"Coordinate {field}", "DOT_PRODUCT", hit.outputs[0], layer[field], col=3).outputs["Value"], uv.inputs[axis])
     seen = add_density(b, "Density Here", here, uv.outputs[0], warp, layer["base"], layer["fine"], 5)
+
+    # The heights: sideways along the view by thickness / (samples * sine of the angle to the sheet), but no more than the
+    # step at which they would come apart. Composited from the base up: what is still clear, and how high the cloud seen is.
+    height = b.add("ShaderNodeSeparateXYZ", "Height Values", 1)
+    b.link(i["Height"], height.inputs[0])
+    thickness_r, max_step, taper = height.outputs
+    n = HEIGHT_SAMPLES[quality]
+    warped = b.tree.nodes[owned_name("Density Here")].outputs["Warped"]
+    across = b.math("Height Step", "MINIMUM", b.math("Height Step Free", "DIVIDE", thickness_r, b.math("Height Root", "MULTIPLY", root.outputs[0], float(n), col=3).outputs[0], col=4).outputs[0], max_step, col=4)
+    flat_view = b.vmath("View Along Ground", "MULTIPLY", i["Direction"], (1.0, 1.0, 0.0), col=3)
+    along_uv = b.add("ShaderNodeCombineXYZ", "View In Noise", 4)
+    for field, axis in (("u", "X"), ("v", "Y")):
+        b.link(b.vmath(f"View {field}", "DOT_PRODUCT", flat_view.outputs[0], layer[field], col=3).outputs["Value"], along_uv.inputs[axis])
+    uv_step = b.vmath("Height Step In Noise", "SCALE", along_uv.outputs[0], col=5, scale=across.outputs[0])
+    taper_vector = b.add("ShaderNodeCombineXYZ", "Taper Vector", 2)
+    b.link(b.math("Taper Down", "MULTIPLY", taper, -1.0, col=2).outputs[0], taper_vector.inputs["Z"])
+    clear = b.math("Clear At Base", "SUBTRACT", 1.0, seen, col=6).outputs[0]
+    lifted = 0.0  # sum of what is seen at each height times that height
+    for k in range(1, n + 1):
+        at = b.vmath(f"Height {k} Position", "MULTIPLY_ADD", uv_step.outputs[0], (float(k),) * 3, col=6)
+        b.link(warped, at.inputs[2])
+        base_k = b.vmath(f"Height {k} Base", "MULTIPLY_ADD", taper_vector.outputs[0], ((k / n) ** 2,) * 3, col=6)  # squared: a dome, not a cone
+        b.link(layer["base"], base_k.inputs[2])
+        d = add_density(b, f"Density Height {k}", height_density_group(), at.outputs[0], None, base_k.outputs[0], None, 7)
+        shown = b.math(f"Height {k} Seen", "MULTIPLY", clear, d, col=8).outputs[0]
+        lift = b.math(f"Height {k} Lift", "MULTIPLY_ADD", shown, k / n, col=9)
+        b._feed(lift.inputs[2], lifted)
+        lifted = lift.outputs[0]
+        clear = b.math(f"Height {k} Clear", "SUBTRACT", clear, shown, col=9).outputs[0]
+    seen = b.math("Density Seen", "SUBTRACT", 1.0, clear, col=10, clamp=True).outputs[0]
+    top = b.math("Height Seen", "DIVIDE", lifted, b.math("Density Seen Floor", "MAXIMUM", seen, 0.001, col=10).outputs[0], col=11, clamp=True)
+    low = b.math("Lowness", "SUBTRACT", 1.0, top.outputs[0], col=11).outputs[0]
     d0 = settle("Density Lit", seen, mean_density, 6)
     # the gaps left at this slant, ``slant_cover`` in nodes ("Layer Root" is the Earth's radius times the sine of the angle)
     slant = b.math("Slant Depth", "DIVIDE", b.math("Slant Depth Minus", "MULTIPLY", slant_depth, -1.0, col=4).outputs[0], root.outputs[0], col=5)
@@ -313,7 +366,10 @@ def layer_group(quality: Quality) -> "bpy.types.ShaderNodeTree":
     # Lighting: shade falls off with the cloud between here and the sun, and with own thickness (powder / dark base).
     tau_a = b.math("Optical Depth Sun", "MULTIPLY", mean, 3.0, col=12)
     tau_b = b.math("Optical Depth Own", "MULTIPLY", d0, 0.6, col=12)
-    tau = b.math("Optical Depth", "ADD", tau_a.outputs[0], tau_b.outputs[0], col=13)
+    tau_all = b.math("Optical Depth Base", "ADD", tau_a.outputs[0], tau_b.outputs[0], col=13)
+    open_top = b.math("Top Openness", "MULTIPLY_ADD", low, 0.85, col=12)  # less cloud lies between a top and the sun
+    open_top.inputs[2].default_value = 0.15
+    tau = b.math("Optical Depth", "MULTIPLY", tau_all.outputs[0], open_top.outputs[0], col=13)
     neg = b.math("Negative Depth", "MULTIPLY", tau.outputs[0], -1.0, col=14)
     shade = b.math("Sun Shade", "EXPONENT", neg.outputs[0], col=15)
     thin = b.math("Thinness", "SUBTRACT", 1.0, d0, col=12)
@@ -325,7 +381,7 @@ def layer_group(quality: Quality) -> "bpy.types.ShaderNodeTree":
     silver = b.math("Silver Strength", "MULTIPLY", silver0.outputs[0], 1.6, col=16)
     lit = b.math("Sun Lit", "ADD", shade.outputs[0], silver.outputs[0], col=16)
     own2 = b.math("Own Density Squared", "MULTIPLY", d0, d0, col=13)
-    own_dark = b.math("Base Darkening", "MULTIPLY_ADD", own2.outputs[0], -0.45, col=14)
+    own_dark = b.math("Base Darkening", "MULTIPLY_ADD", b.math("Base Seen", "MULTIPLY", own2.outputs[0], low, col=13).outputs[0], -0.45, col=14)
     own_dark.inputs[2].default_value = 1.0
     sun_part = b.vmath("Sun Part", "SCALE", i["Sun Colour"], col=17)
     b.link(lit.outputs[0], sun_part.inputs["Scale"])
@@ -522,6 +578,7 @@ def _layer_values(layer: CloudLayer, quality: Quality, clock_s: float, sun: Vec3
     slant_depth = -math.log(max(1.0 - mean, 1e-6)) * slant_m
     values["far"] = (mean, slant_depth, FAR_ANGLE_RAD / (size * rise))
     opacity *= min(20.0 * layer.coverage, 1.0)  # a coverage near 0 is a clear sky, whatever the noise
+    values["height"] = (layer.thickness_m * EARTH_RADIUS_M, min(HEIGHT_SPAN / HEIGHT_SAMPLES[quality], HEIGHT_STEP) * size, TOP_TAPER / edge)
     celestial = math.log(max(_mean_celestial_transmittance(centre, spread, opacity), 1e-6))
     values["air"] = (haze_per_m, celestial, celestial * slant_m)
     values["sheet"] = (rise, opacity, 2.0 * warp / cloudnoise.PERIOD)

@@ -305,3 +305,15 @@ table tiles filling early in a timelapse). There is no desktop run of the old ve
 Look (`renders/perf-pass/`, Cycles on the CPU, top row `main`, bottom row branch, condition 0.2 / 0.4 / 0.6 / 0.8): the clouds and
 shadows are arranged differently for the same seed; coverage, character and softness match by eye. **Owner signed off 2026-12-23.**
 The repo still has no reference photo to compare with.
+
+## Cloud horizon and height, viewport cost (2026-12-24)
+Integrated Radeon, Blender 5.1.1, 1920x1080, 60 frames, `benchmark_viewport.py -- 60 draft,standard,high`, median ms per frame:
+
+| Tier | Before (`main`, 0.1.2) | After |
+|------|------------------------|-------|
+| Draft | 25.3 | 28.5 |
+| Standard | 32.7 | 43.2 |
+| High | 36.9 | 62.6 |
+
+Not yet run on the RTX 3080. Looked at with `render_cloud_horizon.py` (Cycles, and EEVEE for night and day): no strip under the clouds at night at Sky Condition 0.5, 0.8 and 1.0; at 0.3 (few clouds) stars rightly reach
+the horizon. Not compared with a reference photo yet.
