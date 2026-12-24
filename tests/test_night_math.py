@@ -4,7 +4,7 @@ from itertools import pairwise
 
 import pytest
 
-from skyscape.sky.night_math import bv_to_rgb, night_factor, star_peak, star_sigma_px, sun_elevation_deg
+from skyscape.sky.night_math import bv_to_rgb, night_factor, star_peak, sun_elevation_deg
 
 
 def test_night_factor_is_zero_at_plus_10_and_one_at_minus_18():
@@ -20,9 +20,10 @@ def test_night_factor_rises_monotonically_through_twilight():
     assert 0.0 < night_factor(-4.0) < 1.0
 
 
-def test_brighter_stars_are_brighter_and_wider():
+def test_star_brightness_keeps_the_true_ratio_up_to_the_cap():
     assert star_peak(0.0) > star_peak(3.0) > star_peak(6.0) > 0.0
-    assert star_sigma_px(-1.0) > star_sigma_px(2.0) > star_sigma_px(6.0) == pytest.approx(0.7)
+    assert star_peak(1.0) / star_peak(6.0) == pytest.approx(100.0)
+    assert star_peak(-4.5) == star_peak(-2.0)  # Venus stays a point, not a second moon
 
 
 def test_hot_stars_are_bluer_than_cool_stars():

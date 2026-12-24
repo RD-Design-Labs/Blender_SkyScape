@@ -409,16 +409,17 @@ def _render_pixels(scene, width, height):
     return px.reshape(height, width, 4).astype(np.float64)
 
 
-def test_star_texture_bakes_once_and_is_cached(world):
+def test_star_maps_bake_once_and_are_cached(world):
     night_nodes.forget_star_image()
     start = night_nodes.BAKE_COUNT
-    first = night_nodes.star_image("draft")
-    second = night_nodes.star_image("draft")
+    first = night_nodes.star_images()
+    second = night_nodes.star_images()
     build_world(world, STATE, "draft")
-    assert first is second
+    assert first == second
     assert night_nodes.BAKE_COUNT - start == 1
-    assert first.get(OWNED_PROP)
-    assert first.colorspace_settings.name == "Non-Color"
+    for image in first:
+        assert image.get(OWNED_PROP) and image.colorspace_settings.name == "Non-Color"
+    assert not first[0].use_half_precision  # half floats would move a star by up to its own width
 
 
 def _pixels(image):
@@ -437,16 +438,40 @@ def _equirect_pixel(image, ra_deg, dec_deg):
 
 def test_star_map_puts_sirius_where_sirius_is(world):
     night_nodes.forget_star_image()
-    image = night_nodes.star_image("draft")
-    sirius = _equirect_pixel(image, 101.287, -16.716)
-    empty = _equirect_pixel(image, 101.287 + 8.0, -16.716 + 8.0)
+    directions, colours = night_nodes.star_images()
+    sirius = _equirect_pixel(colours, 101.287, -16.716)
+    empty = _equirect_pixel(colours, 101.287 + 8.0, -16.716 + 8.0)
     assert sirius > 5.0 * max(empty, 1e-4)
+    assert _equirect_pixel(directions, 101.287, -16.716) == pytest.approx(sum(_celestial(101.287, -16.716)), abs=1e-4)
+
+
+def _celestial(ra_deg, dec_deg):
+    ra, dec = math.radians(ra_deg), math.radians(dec_deg)
+    return math.cos(dec) * math.cos(ra), math.cos(dec) * math.sin(ra), math.sin(dec)
+
+
+@pytest.mark.parametrize(("ra_deg", "dec_deg"), [(279.235, 38.784), (37.955, 89.264), (222.676, 74.156)], ids=["Vega", "Polaris", "Kochab"])
+def test_a_star_is_a_round_dot_smaller_than_the_moon(world, ra_deg, dec_deg):
+    """Owner report: stars were stretched toward the celestial pole, and the brightest looked larger than the moon (0.53 degrees)."""
+    build_world(world, STATE, "standard")
+    size, field = 81, 1.2
+    seen = _render_view(world, _celestial(ra_deg, dec_deg), field, size, _values((0.0, 0.0, -1.0)), samples=4).sum(axis=2)
+    light = np.where(seen > 0.05 * seen.max(), seen, 0.0)
+    y, x = np.mgrid[0:size, 0:size]
+    cx, cy = (light * x).sum() / light.sum(), (light * y).sum() / light.sum()
+    assert abs(cx - size // 2) < 2.0 and abs(cy - size // 2) < 2.0  # where the catalogue puts it
+    cov = np.array([[(light * (x - cx) ** 2).sum(), (light * (x - cx) * (y - cy)).sum()], [(light * (x - cx) * (y - cy)).sum(), (light * (y - cy) ** 2).sum()]])
+    small, large = np.sqrt(np.linalg.eigvalsh(cov))
+    assert large / small < 1.15, (small, large)
+    visible = 2.0 * math.sqrt((seen > 0.03).sum() / math.pi) * field / size  # degrees across
+    assert 0.05 < visible < 0.3, visible
 
 
 def test_milky_way_map_has_its_core_where_the_galactic_centre_is(world):
-    """The orientation check for data/milkyway.jpg: RA 0 in the middle, RA increasing to the left."""
+    """The orientation check for data/milkyway.exr: RA 0 in the middle, RA increasing to the left."""
     build_world(world, STATE, "standard")
     image = _node(world, "Milky Way").image
+    assert tuple(image.size) == (2048, 1024) and image.is_float and image.packed_file is not None
     core = _equirect_pixel(image, GC_RA_DEG, GC_DEC_DEG)
     pole = _equirect_pixel(image, 192.859, 27.128)  # north galactic pole: far from the plane
     assert core > 2.0 * pole
@@ -560,6 +585,15 @@ def test_moon_texture_shows_the_near_side_with_north_up(world):
     assert np.corrcoef(got, want)[0, 1] > 0.8
 
 
+def test_the_moon_covers_the_star_behind_it(world):
+    """The moon in front of Menkalinan (magnitude 1.9) shows its own face there, without a dot shining through."""
+    build_world(world, STATE, "standard")
+    look, sun = _celestial(89.882, 44.947), (0.0, 0.0, -1.0)
+    clear = _render_view(world, look, 0.2, 21, _values(sun), samples=4).sum(axis=2)
+    covered = _render_view(world, look, 0.2, 21, _values(sun, look), samples=4).sum(axis=2)
+    assert clear[10, 10] > 5.0 and covered[10, 10] < 0.3 * clear[10, 10], (clear[10, 10], covered[10, 10])
+
+
 def test_moon_texture_is_the_bundled_map(world):
     build_world(world, STATE, "standard")
     image = _node(world, "Moon Texture").image
@@ -634,20 +668,6 @@ def test_a_world_we_do_not_own_keeps_its_render_settings(world):
     build_world(world, build_sky_state(0.5, 5), "draft")
     assert world.probe_resolution == "2048"
     assert world.cycles.sampling_method == "AUTOMATIC"
-
-
-def test_star_maps_of_different_qualities_coexist():
-    """Review finding: one global star map was removed and re-baked whenever another scene used another quality."""
-    from skyscape.sky.night_nodes import forget_star_image, star_image
-
-    forget_star_image()
-    try:
-        draft = star_image("draft")
-        standard = star_image("standard")
-        assert draft.name in bpy.data.images and tuple(draft.size) == (2048, 1024)
-        assert tuple(standard.size) == (4096, 2048)
-    finally:
-        forget_star_image()
 
 
 # ---------------------------------------------------------------- against Blender's own Sky Texture node, in this file

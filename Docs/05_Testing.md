@@ -41,12 +41,16 @@ stderr line into a terminating error and kills Blender mid-run (TreeGen lost wee
 `tests/conftest.py` inserts the repo root on `sys.path` and imports `skyscape` directly. Nothing is installed into
 Blender's add-on folders to run tests, so there is no stale-copy trap.
 
-## Live Blender dev loop (not set up yet)
+## Live Blender dev loop
 
-To see edits in an open Blender, junction `skyscape/` into the user extensions repo, e.g.
-`%APPDATA%\Blender Foundation\Blender\5.1\extensions\user_default\skyscape`, then restart Blender (never call
-`bpy.ops.script.reload()`; it also reloads the MCP add-on and kills the socket). This modifies the owner's
-Blender profile, so ask before doing it.
+`.\link_blender.ps1` junctions `skyscape/` into the user extensions folder of every installed Blender 5.0 or later and enables
+it there (set up on the owner's desktop 2026-12-23 for 5.0 to 5.3). Run it again after installing a new Blender. To see an edit,
+restart Blender (never call `bpy.ops.script.reload()`; it also reloads the MCP add-on and kills the socket).
+
+- Every linked Blender runs **whatever branch is checked out**.
+- Do not install the SkyScape zip or press Uninstall in a linked Blender: that folder is this repo. To unlink, close Blender and
+  remove only the link: `cmd /c rmdir "%APPDATA%\Blender Foundation\Blender\5.1\extensions\user_default\skyscape"`.
+- The script changes the owner's Blender profile, so ask before running it.
 
 ## Conventions for writing tests
 See `CLAUDE.md` § Tests. Short version: one file per module, negative-control every new check, reference data from
@@ -66,7 +70,7 @@ so the black band is Nishita's ground). PNGs are in `Docs/renders/task15/`. **Lo
 | `night_moon.png` | 28 Aug 22:30, full moon 22 deg up | camera aimed at the moon | the moon at dead centre of the frame (direction pipeline correct), stars and one planet |
 | `moon_crescent_zoom.png` | 18 Aug 20:15, 41% lit | 2.5 deg field | waxing crescent, bright limb on the sun side (right, sun in the west), daytime-twilight sky behind it |
 
-Orientation of `skyscape/data/milkyway.jpg`: RA 0 h is the middle column and RA increases to the LEFT (the galactic centre bulge is
+(Since 2026-12-23 the bundled map is `milkyway.exr`, 2048x1024, same orientation.) Orientation of `skyscape/data/milkyway.jpg`: RA 0 h is the middle column and RA increases to the LEFT (the galactic centre bulge is
 at x = 790 of 1024, 0.35 deg per pixel); that is exactly Blender's Environment Texture convention, so no flip is needed.
 `test_milky_way_map_has_its_core_where_the_galactic_centre_is` pins it. The map is low resolution (1024x512): at a 90 deg field
 (960 px) it is visibly soft, though the dust lanes read. Upscaling would not add detail; a larger Milky Way-only texture is a later swap.

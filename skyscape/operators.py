@@ -7,9 +7,10 @@ instead of raising. Network use is limited to ``lookup_online`` and ``open_map``
 import random
 import urllib.parse
 import webbrowser
+from datetime import UTC, date, datetime
 
 import bpy
-from bpy.props import EnumProperty
+from bpy.props import EnumProperty, IntProperty
 from bpy.types import Operator
 
 from . import properties
@@ -54,6 +55,7 @@ class SKYSCAPE_OT_create_sky(Operator):
             handle = create_sky(context, settings.scene_mode)
         if not settings.sky_state_json:
             driver.regenerate_state(settings)
+        properties.show_state_values(settings)
         driver.build_sky(handle, settings)
         return {"FINISHED"}
 
@@ -179,38 +181,108 @@ class SKYSCAPE_OT_apply_event(Operator):
             self.report({"WARNING"}, driver.no_event_message(settings, self.event))
             return {"CANCELLED"}
         with properties.quiet():
-            settings.time_mode = "clock"
             driver.set_local_time(settings, when)
         properties.refresh_time(settings)
+        return {"FINISHED"}
+
+
+class SKYSCAPE_OT_apply_span(Operator):
+    bl_idname = "skyscape.apply_span"
+    bl_label = "Set Start and End Time"
+    bl_description = "Set the Start Time and End Time of the timelapse for this date and place. Choose it again after changing either"
+    bl_options = {"REGISTER", "UNDO"}
+
+    span: EnumProperty(name="Span", items=list(driver.SPAN_ITEMS))
+
+    def execute(self, context):
+        settings = _settings(context)
+        times = driver.span_times(settings, self.span)
+        if times is None:
+            label = next(item[1] for item in driver.SPAN_ITEMS if item[0] == self.span)
+            self.report({"WARNING"}, f"{label} does not occur at this place on this date. Pick another span or date.")
+            return {"CANCELLED"}
+        with properties.quiet():
+            driver.set_span(settings, *times)
+        properties.refresh_time(settings)
+        return {"FINISHED"}
+
+
+def _apply_date(settings, day: date) -> None:
+    """Write a date into the settings and move the sky once."""
+    with properties.quiet():
+        settings.year, settings.month, settings.day = day.year, day.month, day.day
+    properties.refresh_time(settings)
+
+
+class SKYSCAPE_OT_set_date(Operator):
+    bl_idname = "skyscape.set_date"
+    bl_label = "Set Date"
+    bl_description = "Use this day"
+    bl_options = {"UNDO", "INTERNAL"}
+
+    year: IntProperty()
+    month: IntProperty()
+    day: IntProperty()
+
+    def execute(self, context):
+        _apply_date(_settings(context), date(self.year, self.month, self.day))
+        return {"FINISHED"}
+
+
+class SKYSCAPE_OT_shift_month(Operator):
+    bl_idname = "skyscape.shift_month"
+    bl_label = "Change Month"
+    bl_description = "Move the date by whole months"
+    bl_options = {"UNDO", "INTERNAL"}
+
+    months: IntProperty(default=1)
+
+    def execute(self, context):
+        settings = _settings(context)
+        _apply_date(settings, driver.shift_month(driver.settings_date(settings), self.months))
+        return {"FINISHED"}
+
+
+class SKYSCAPE_OT_set_today(Operator):
+    bl_idname = "skyscape.set_today"
+    bl_label = "Today"
+    bl_description = "Use today's date at the chosen place"
+    bl_options = {"UNDO", "INTERNAL"}
+
+    def execute(self, context):
+        settings = _settings(context)
+        _apply_date(settings, datetime.now(UTC).astimezone(driver.zone(settings)).date())
         return {"FINISHED"}
 
 
 class SKYSCAPE_OT_randomize(Operator):
     bl_idname = "skyscape.randomize"
     bl_label = "Randomize"
-    bl_description = "New random seed: reshuffles clouds, wind and haze within realistic limits. Locked groups keep their values. Never changes the astronomy"
+    bl_description = "New random sky: picks a Sky Condition and reshuffles clouds, wind and haze within realistic limits. Locked groups keep their values. Never changes the astronomy"
     bl_options = {"REGISTER", "UNDO"}
 
     def execute(self, context):
         settings = _settings(context)
         with properties.quiet():
             settings.seed = random.randrange(2**31)
-            driver.regenerate_state(settings)
+            if not (settings.lock_condition or settings.lock_layers):  # locked layers belong to the condition they were made for
+                settings.condition = round(random.random(), 2)
+            driver.regenerate_state(settings, randomizing=True)
         properties.refresh_structure(settings)
         return {"FINISHED"}
 
 
 class SKYSCAPE_OT_bake_timelapse(Operator):
     bl_idname = "skyscape.bake_timelapse"
-    bl_label = "Set Up Timelapse"
-    bl_description = "Map the chosen span onto the frame range and turn the timelapse on"
+    bl_label = "Match Scene Range"
+    bl_description = "Set the scene's start and end frame to the timelapse's first and last frame"
     bl_options = {"REGISTER", "UNDO"}
 
     def execute(self, context):
         settings = _settings(context)
         spec = driver.timelapse_spec(settings, settings.tl_frame_start, settings.tl_frame_end)
         if spec is None:
-            self.report({"WARNING"}, "The start or end of that span does not occur at this place on this date. Pick another span or date.")
+            self.report({"WARNING"}, "The last frame must come after the first.")
             return {"CANCELLED"}
         scene = context.scene
         scene.frame_start, scene.frame_end = spec.frame_start, spec.frame_end
@@ -228,6 +300,10 @@ CLASSES = (
     SKYSCAPE_OT_paste_coordinates,
     SKYSCAPE_OT_open_map,
     SKYSCAPE_OT_apply_event,
+    SKYSCAPE_OT_apply_span,
+    SKYSCAPE_OT_set_date,
+    SKYSCAPE_OT_shift_month,
+    SKYSCAPE_OT_set_today,
     SKYSCAPE_OT_randomize,
     SKYSCAPE_OT_bake_timelapse,
 )

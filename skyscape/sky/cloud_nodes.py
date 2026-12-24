@@ -4,7 +4,9 @@ Each layer is a flat sheet at a cloud-base altitude; a view ray meets it at ``P 
 The sheet's density is a domain-warped, time-evolving noise field thresholded by coverage, read from the precomputed
 ``cloudnoise`` texture (no noise is evaluated in the shader). Lit form comes from sampling the same field a few steps
 toward the sun (cheap self-shadow), plus a silver edge where thin cloud sits toward the sun and a darker base where it is
-thick. Layers composite from the highest down, over the sky, stars and moon (so thick cloud hides the moon), by ``alpha``.
+thick. Layers composite from the highest down over the sky, by ``alpha``. The sun disc, moon and stars are dimmed apart
+from that (``celestial_transmittance``): the sun is about 300,000 times brighter than the sky, so the 5% that a 95% opaque
+overcast lets through would still outshine the cloud.
 
 Node groups (all tagged ``skyscape_owned``), one set per quality tier, shared by every world and shadow material:
 
@@ -43,6 +45,7 @@ FINE_DETAIL: dict[str, bool] = {"draft": False, "standard": True, "high": True}
 SUN_GAIN = 5.0  # sunlit cloud radiance added to the shaded colour, in the Nishita node's scale (zenith sky about 2 per channel)
 EVOLUTION_SECONDS = 5400.0  # the pattern has become an unrelated one after this much simulated time
 DRIFT_FOLD = cloudnoise.PERIOD  # noise units after which every read repeats
+THIN_DEPTH, THICK_DEPTH, THICK_POWER = 1.3, 100.0, 6.0  # see ``celestial_transmittance``
 MIN_LIFT_SINE = 0.1  # shadow geometry treats the sun as at least this high (sine of elevation)
 FINE_EVOLUTION = 3.0  # small features evolve this much faster
 NOISE_IMAGE = owned_name("Cloud Noise")
@@ -324,15 +327,25 @@ def layer_sockets(b: NodeBuilder, slot: int, col: int) -> dict:
     return {field: runtime_input(b, f"cloud{slot}_{field}", col) for field in LAYER_FIELDS}
 
 
+def celestial_transmittance(alpha: float, opacity: float) -> float:
+    """Share (0 to 1) of the sun disc's, moon's and stars' light that passes a layer where it covers ``alpha`` (0 to 1) of
+    the sky behind it; ``opacity`` (0 to 1) is that of its kind (``KIND_SHAPE``), the ``alpha`` of its densest parts.
+
+    exp(-(1.3 alpha + 100 alpha^2 opacity^6)): never more than ``1 - alpha``. Thin high cloud (opacity up to 0.6) veils the
+    sun. Water cloud (0.85 and up) hides it, in the thinner patches of an overcast too, but not at a wispy edge.
+    ``build_clouds`` evaluates the same formula in nodes."""
+    return math.exp(-(THIN_DEPTH * alpha + THICK_DEPTH * alpha**2 * opacity**THICK_POWER))
+
+
 def build_clouds(tree: "bpy.types.NodeTree", quality: Quality) -> None:
     """Add (or replace) the cloud layer slots of a sky tree made by ``world_nodes.build_world`` (call it after that
     function: rebuilding the world drops the cloud nodes). Nodes are named ``SkyScape Cloud ...``; the slots composite over
-    the ``Moon Add`` output, highest layer first, and feed the tree's ``Colour`` output. The layers and the moment are read
-    from the runtime values (``layers_runtime``, ``clouds_runtime``), so nothing here depends on the weather."""
+    the ``Sky Colour`` output, highest layer first; the sun disc, stars and moon, dimmed by every layer
+    (``celestial_transmittance``), are added last, and the sum feeds the tree's ``Colour`` output. The layers and the moment are read from the runtime values (``layers_runtime``, ``clouds_runtime``), so nothing here depends on the weather."""
     for node in list(tree.nodes):
         if node.get(OWNED_PROP) and node.name.startswith(CLOUD_PREFIX):
             tree.nodes.remove(node)
-    current = tree.nodes[owned_name("Moon Add")].outputs[2]
+    current = tree.nodes[owned_name("Sky Colour")].outputs["Colour"]
     result = tree.nodes[owned_name("Outputs")].inputs["Colour"]
     view = tree.nodes[owned_name("View Direction")].outputs["Generated"]
     b = NodeBuilder(tree)
@@ -346,6 +359,7 @@ def build_clouds(tree: "bpy.types.NodeTree", quality: Quality) -> None:
     amb = b.vmath("Cloud Ambient From Sky", "MULTIPLY", tree.nodes[owned_name("Sky Colour")].outputs["Colour"], amb_tint.outputs[0], col=1)
 
     group = layer_group(quality)
+    depth = 0.0  # minus the optical depth of the layers so far, for the light of the sun disc, moon and stars
     for slot in reversed(range(MAX_LAYERS)):  # slots hold the layers lowest first: composite the highest first
         node = b.add("ShaderNodeGroup", f"Cloud Layer {slot}", 2)
         node.node_tree = group
@@ -358,6 +372,23 @@ def build_clouds(tree: "bpy.types.NodeTree", quality: Quality) -> None:
         b.link(current, mix.inputs[6])
         b.link(node.outputs["Colour"], mix.inputs[7])
         current = mix.outputs[2]
+        alpha = node.outputs["Alpha"]
+        sheet = b.add("ShaderNodeSeparateXYZ", f"Cloud {slot} Sheet", 3)  # altitude, opacity, warp
+        b.link(runtime_input(b, f"cloud{slot}_sheet", 0), sheet.inputs[0])
+        kind = b.math(f"Cloud {slot} Kind Thickness", "POWER", sheet.outputs["Y"], THICK_POWER, col=4)
+        thick = b.math(f"Cloud {slot} Thickness", "MULTIPLY", kind.outputs[0], alpha, col=5)
+        rate = b.math(f"Cloud {slot} Depth Rate", "MULTIPLY_ADD", thick.outputs[0], -THICK_DEPTH, col=6)
+        rate.inputs[2].default_value = -THIN_DEPTH
+        total = b.math(f"Cloud {slot} Depth", "MULTIPLY_ADD", rate.outputs[0], alpha, col=7)
+        b._feed(total.inputs[2], depth)
+        depth = total.outputs[0]
+
+    passed = b.math("Cloud Celestial Transmittance", "EXPONENT", depth, col=8)
+    stars = b.vmath("Cloud Night Light", "SCALE", tree.nodes[owned_name("Night Colour")].outputs[0], col=6, scale=runtime_input(b, "night_factor", 0))
+    lights = b.vmath("Cloud Sun And Stars", "ADD", tree.nodes[owned_name("Sun Disc")].outputs[0], stars.outputs[0], col=7)
+    lights = b.vmath("Cloud Celestial Light", "ADD", lights.outputs[0], tree.nodes[owned_name("Moon Colour")].outputs[0], col=8)
+    dimmed = b.vmath("Cloud Celestial Dimmed", "SCALE", lights.outputs[0], col=9, scale=passed.outputs[0])
+    current = b.vmath("Cloud Sky With Celestial", "ADD", current, dimmed.outputs[0], col=10).outputs[0]
     b.link(current, result)  # an input takes one link: this replaces the world's own
 
 

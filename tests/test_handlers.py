@@ -336,7 +336,7 @@ def _zenith_luminance(scene):
 def _utc_for_elevation(settings, target_deg):
     """The UTC moment, at a whole minute of the afternoon or evening of the settings' date, whose (refracted) sun
     elevation is closest to the target."""
-    stand_in = types.SimpleNamespace(**{k: getattr(settings, k) for k in ("time_mode", "year", "month", "day", "timezone", "longitude_deg")})
+    stand_in = types.SimpleNamespace(**{k: getattr(settings, k) for k in ("year", "month", "day", "timezone", "longitude_deg")})
     best = None
     for hour in range(12, 24):
         for minute in range(60):
@@ -611,3 +611,59 @@ def test_file_opened_without_skyscape_renders_a_black_sky_not_a_white_one():
         if not hasattr(bpy.types.Scene, "skyscape"):
             skyscape.register()
         skyscape.unregister()
+
+
+def _night_timelapse(scene):
+    """A sky at noon, turned into a midnight-to-midnight timelapse standing at its first frame."""
+    bpy.ops.skyscape.create_sky()
+    s = scene.skyscape
+    s.hour12, s.minute, s.meridiem, s.tl_end_minutes, s.tl_pacing = 12, 0, "AM", 0, "linear_time"
+    s.tl_frame_start, s.tl_frame_end = 1, 101
+    bpy.ops.skyscape.bake_timelapse()
+    scene.frame_set(1)
+    assert _sun_direction(scene)[2] < -0.1
+    return s
+
+
+@pytest.mark.parametrize("change", [
+    lambda s: setattr(s, "condition", 0.8),
+    lambda s: setattr(s, "seed", 77),
+    lambda s: setattr(s, "quality", "draft"),
+    lambda s: setattr(s, "elevation_m", 900.0),
+    lambda s: setattr(s, "use_haze_override", True),
+    lambda s: bpy.ops.skyscape.create_sky(),
+    lambda s: bpy.ops.skyscape.randomize(),
+], ids=["condition", "seed", "quality", "elevation", "haze", "update_sky", "randomize"])
+def test_a_change_during_a_timelapse_keeps_the_frames_time(ui_scene, change):
+    """Owner report: any change at a night frame showed the manual mid-day sky until the next frame change."""
+    s = _night_timelapse(ui_scene)
+    before = _sun_direction(ui_scene)
+    change(s)
+    assert np.allclose(_sun_direction(ui_scene), before, atol=1e-5)
+
+
+@pytest.mark.parametrize(("name", "value"), [("meridiem", "PM"), ("tl_frame_start", 0), ("tl_frame_end", 60), ("tl_end_minutes", 720), ("tl_pacing", "dwell")])
+def test_timelapse_settings_show_without_a_frame_change(ui_scene, name, value):
+    s = _night_timelapse(ui_scene)
+    ui_scene.frame_set(30)
+    before = _sun_direction(ui_scene)
+    setattr(s, name, value)
+    shown = np.array(_sun_direction(ui_scene))
+    assert not np.allclose(shown, before, atol=1e-4)
+    handlers.frame_change_handler(ui_scene)
+    assert np.allclose(shown, _sun_direction(ui_scene), atol=1e-5)
+
+
+def test_reload_during_a_timelapse_keeps_the_frames_time(ui_scene):
+    _night_timelapse(ui_scene)
+    before = _sun_direction(ui_scene)
+    handlers.load_post_handler()
+    assert np.allclose(_sun_direction(ui_scene), before, atol=1e-5)
+
+
+def test_loading_an_older_file_converts_its_time_settings(ui_scene):
+    bpy.ops.skyscape.create_sky()
+    s = ui_scene.skyscape
+    s.time_mode = "solar"
+    handlers.load_post_handler()
+    assert s.time_mode == "clock" and driver.clock_hours(s) == pytest.approx(13.2, abs=0.1)  # solar noon in Seattle in June

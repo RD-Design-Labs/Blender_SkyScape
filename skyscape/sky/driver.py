@@ -30,11 +30,12 @@ from ..astro.solartime import solar_to_utc
 from ..astro.stars import sky_rotation_matrix
 from ..astro.sun import sun_position
 from ..astro.timeutil import julian_day
-from ..geo.tz import get_tz, local_to_utc, offset_label
-from ..timeline import TimelapseSpec
+from ..geo.tz import get_tz, local_to_utc
+from ..timeline import TimelapseSpec, simulated_seconds_at_frame, time_at_frame
 from .cloud_nodes import build_clouds, clouds_runtime, layers_runtime, refill_noise
 from .cloudmodel import VISIBILITY_RANGE_KM, CloudLayer, Locks, SkyState, build_sky_state, effective_cloud_cover
 from .lighting import SunLight, kelvin_to_rgb, sun_light
+from .milkyway_map import apply_map
 from .probe_refresh import note_change, note_sun
 from .runtime import write_runtime
 from .scene_setup import SkyHandle
@@ -82,6 +83,25 @@ EVENT_ITEMS: tuple[tuple[str, str, str], ...] = (
     ("supermoon", "Next supermoon", "Next full moon closer than 360,000 km"),
 )
 
+# (identifier, label, description) for the Span Presets menu; ``span_times`` resolves each.
+SPAN_ITEMS: tuple[tuple[str, str, str], ...] = (
+    ("sunrise_to_sunset", "Sunrise to sunset", "The whole day of light"),
+    ("dusk_to_dawn", "Dusk to dawn", "From sunset to the next sunrise"),
+    ("full_day", "Full day", "Midnight to midnight"),
+    ("golden_hour_morning", "Golden hour (morning)", "Sun from -4 to +6 degrees, rising"),
+    ("golden_to_blue_evening", "Golden hour into blue hour (evening)", "Sun from +6 to -8 degrees, setting"),
+    ("sunset_to_dark", "Sunset to full dark", "From sunset to the end of astronomical twilight"),
+    ("milky_way_night", "Milky Way night", "While the galactic centre stands in a dark sky"),
+)
+
+# Spans between two fields of the same day's SolarEvents.
+_SOLAR_SPANS = {
+    "sunrise_to_sunset": ("sunrise", "sunset"),
+    "golden_hour_morning": ("golden_hour_morning_start", "golden_hour_morning_end"),
+    "golden_to_blue_evening": ("golden_hour_evening_start", "blue_hour_evening_end"),
+    "sunset_to_dark": ("sunset", "astro_dusk"),
+}
+
 # Events that come straight from a field of SolarEvents.
 _SOLAR_FIELDS = {
     "astro_dawn": "astro_dawn", "nautical_dawn": "nautical_dawn", "blue_hour_morning": "blue_hour_morning_start",
@@ -105,6 +125,15 @@ class SkyFrame:
     sun_elevation_deg: float  # true (no refraction)
     light: SunLight
     simulated_seconds: float  # the cloud wind and evolution clock
+
+
+@dataclass(frozen=True)
+class Moment:
+    """The moment the sky stands for right now."""
+
+    utc: datetime
+    simulated_seconds: float  # the cloud wind and evolution clock
+    timelapse: bool  # True when the frame range sets the time, False for the manual time
 
 
 # ---------------------------------------------------------------- place and time
@@ -147,9 +176,7 @@ def local_naive(settings) -> datetime:
 
 
 def moment_utc(settings) -> datetime:
-    """The chosen moment as UTC: clock time in the place's zone, or solar time at the place's longitude."""
-    if settings.time_mode == "solar":
-        return solar_to_utc(settings_date(settings), clock_hours(settings), float(settings.longitude_deg))
+    """The chosen moment as UTC, from clock time in the place's zone."""
     return local_to_utc(local_naive(settings), zone(settings))
 
 
@@ -158,13 +185,44 @@ def manual_simulated_seconds(settings) -> float:
     return clock_hours(settings) * 3600.0
 
 
+YEAR_RANGE = (1900, 2200)
+
+
+def shift_month(day: date, months: int) -> date:
+    """``day`` moved by whole months, kept inside ``YEAR_RANGE``; a day past the new month's end becomes its last day."""
+    first, last = YEAR_RANGE[0] * 12, YEAR_RANGE[1] * 12 + 11
+    year, month0 = divmod(min(max(day.year * 12 + day.month - 1 + months, first), last), 12)
+    return date(year, month0 + 1, min(day.day, calendar.monthrange(year, month0 + 1)[1]))
+
+
+def set_clock_minutes(settings, minutes: int) -> None:
+    """Write a time of day (whole minutes after midnight, 0 to 1439) into the 12-hour fields."""
+    hour, settings.minute = divmod(int(minutes), 60)
+    settings.hour12 = hour % 12 or 12
+    settings.meridiem = "PM" if hour >= 12 else "AM"
+
+
+def current_moment(settings) -> Moment:
+    """The moment to show: the timelapse at the scene's current frame, or the manual time when no timelapse is active.
+
+    Everything that draws or describes the sky asks this function, so a settings change never shows another time."""
+    spec = active_timelapse(settings)
+    if spec is None:
+        return Moment(moment_utc(settings), manual_simulated_seconds(settings), False)
+    frame = settings.id_data.frame_current
+    utc = time_at_frame(spec, frame, float(settings.latitude_deg), float(settings.longitude_deg))
+    return Moment(utc, simulated_seconds_at_frame(spec, frame), True)
+
+
+def _to_minute(local: datetime) -> datetime:
+    return (local + timedelta(seconds=30)).replace(second=0, microsecond=0)
+
+
 def set_local_time(settings, local: datetime) -> None:
     """Write an aware or naive local datetime into the date and 12-hour time fields (rounded to the minute)."""
-    local = (local + timedelta(seconds=30)).replace(second=0, microsecond=0)
+    local = _to_minute(local)
     settings.year, settings.month, settings.day = local.year, local.month, local.day
-    settings.hour12 = local.hour % 12 or 12
-    settings.minute = local.minute
-    settings.meridiem = "PM" if local.hour >= 12 else "AM"
+    set_clock_minutes(settings, local.hour * 60 + local.minute)
 
 
 # ---------------------------------------------------------------- sky state (clouds, haze, locks)
@@ -195,8 +253,10 @@ def state_from_json(text: str) -> SkyState | None:
         return None
 
 
-def locks_of(settings) -> Locks:
-    return Locks(condition=settings.lock_condition, wind=settings.lock_wind, layers=settings.lock_layers, haze=settings.lock_haze)
+def locks_of(settings, randomizing: bool) -> Locks:
+    """The locks that apply. Wind and haze always hold; the cloud layers hold only against Randomize, so the Sky Condition
+    slider and the seed work by hand. The condition needs none: Randomize leaves a locked slider alone."""
+    return Locks(wind=settings.lock_wind, layers=settings.lock_layers and randomizing, haze=settings.lock_haze)
 
 
 def current_state(settings) -> SkyState:
@@ -205,10 +265,10 @@ def current_state(settings) -> SkyState:
     return stored if stored is not None else build_sky_state(float(settings.condition), int(settings.seed))
 
 
-def regenerate_state(settings) -> SkyState:
-    """Redraw the cloud state from condition and seed, keeping whatever the locks hold from the previous state."""
+def regenerate_state(settings, randomizing: bool = False) -> SkyState:
+    """Redraw the cloud state from condition and seed, keeping whatever the locks hold (``locks_of``) from the previous state."""
     previous = current_state(settings)
-    state = build_sky_state(float(settings.condition), int(settings.seed), locks_of(settings), previous)
+    state = build_sky_state(float(settings.condition), int(settings.seed), locks_of(settings, randomizing), previous)
     settings.sky_state_json = state_to_json(state)
     return state
 
@@ -272,11 +332,9 @@ def compute_frame(settings, utc: datetime, simulated_seconds: float | None = Non
 def update_sky_time(
     handle: SkyHandle,
     settings,
-    utc: datetime | None = None,
-    simulated_seconds: float | None = None,
     refresh_probe: bool = True,
 ) -> SkyFrame | None:
-    """Move everything the sky draws to a moment (default: the chosen time). No node is added or removed.
+    """Move everything the sky draws to the current moment (``current_moment``). No node is added or removed.
 
     Writes the moment's runtime values to the user's scene once, then moves the lamp and compass, lets
     ``probe_refresh.note_sun`` decide whether the world light probe re-bakes, then moves the shadow plane.
@@ -286,7 +344,8 @@ def update_sky_time(
     if handle.world is None:
         return None
     state = effective_state(settings)
-    frame = compute_frame(settings, moment_utc(settings) if utc is None else utc, simulated_seconds, state)
+    moment = current_moment(settings)
+    frame = compute_frame(settings, moment.utc, moment.simulated_seconds, state)
     params = atmosphere_params(state, settings.quality, float(settings.elevation_m))
     world_values = world_runtime(frame.sun_direction, frame.moon_direction, frame.sky_rotation, frame.planets, params)
     image = world_table(handle.world)
@@ -311,13 +370,18 @@ def _elevation_rad(direction: tuple[float, float, float]) -> float:
     return math.asin(min(max(direction[2], -1.0), 1.0))
 
 
+def _current_sun_elevation_rad(settings) -> float:
+    return _elevation_rad(compute_frame(settings, current_moment(settings).utc).sun_direction)
+
+
 def build_sky(handle: SkyHandle, settings) -> bool:
-    """(Re)build the world, clouds and shadow plane from the settings, then place everything for the chosen time."""
+    """(Re)build the world, clouds and shadow plane from the settings, then place everything for the current moment."""
     if handle.world is None:
         return False
     state, quality = effective_state(settings), settings.quality
-    build_world(handle.world, state, quality, float(settings.elevation_m), _elevation_rad(compute_frame(settings, moment_utc(settings)).sun_direction))
+    build_world(handle.world, state, quality, float(settings.elevation_m), _current_sun_elevation_rad(settings))
     build_clouds(sky_tree(handle.world), quality)
+    apply_map(sky_tree(handle.world), settings.milky_way_size, settings.milky_way_compression)
     finish_build(handle.world, quality)
     if handle.shadow_plane is not None:
         build_shadow_plane(handle, state.layers, quality)
@@ -334,11 +398,18 @@ def refresh_sky(handle: SkyHandle, settings) -> bool:
     if not plane_ok or not world_is_current(handle.world, quality):
         return build_sky(handle, settings)
     params = atmosphere_params(state, quality, float(settings.elevation_m))
-    set_atmosphere(handle.world, params, _elevation_rad(compute_frame(settings, moment_utc(settings)).sun_direction))
+    set_atmosphere(handle.world, params, _current_sun_elevation_rad(settings))
     set_shadow_layers(handle, state.layers, quality)
     update_sky_time(handle, settings)
     note_change(handle.world)  # the clouds and haze light the scene too
     return True
+
+
+def show_milky_way(handle: SkyHandle, settings, may_convert: bool = True) -> None:
+    """Show the Milky Way map the settings ask for (``milkyway_map.apply_map``)."""
+    tree = sky_tree(handle.world)
+    if tree is not None and apply_map(tree, settings.milky_way_size, settings.milky_way_compression, may_convert):
+        note_change(handle.world)
 
 
 def refill_blank_table(handle: SkyHandle, settings) -> bool:
@@ -349,12 +420,13 @@ def refill_blank_table(handle: SkyHandle, settings) -> bool:
     if tree is None:
         return False
     did = refill_noise()
+    show_milky_way(handle, settings, may_convert=False)  # an undo can go back to before the download
     image = world_table(handle.world)
     if image is None or table_is_filled(image):
         return did
     params = atmosphere_params(effective_state(settings), settings.quality, float(settings.elevation_m))
     if image.get(TABLE_KEY_PROP) == table_key(params):
-        table_image(params, _elevation_rad(compute_frame(settings, moment_utc(settings)).sun_direction))
+        table_image(params, _current_sun_elevation_rad(settings))
     else:
         refresh_sky(handle, settings)
     return True
@@ -432,41 +504,116 @@ def no_event_message(settings, name: str) -> str:
 
 
 def timelapse_spec(settings, frame_start: int, frame_end: int) -> TimelapseSpec | None:
-    """The timelapse the settings describe over the given frames, or ``None`` if its start or end event does not occur."""
+    """The timelapse over the given frames, from the chosen date and time to the End Time: on the next day when that is
+    earlier, 24 hours later when it is the same. ``None`` when the last frame is not after the first."""
     if int(frame_end) <= int(frame_start):
-        return None  # a reversed or empty frame range has no timelapse
-    tz = zone(settings)
-    day = settings_date(settings)
-    events = solar_events_for(settings)
-    if settings.tl_preset == "sunrise_to_sunset":
-        start, end = events.sunrise, events.sunset
-    elif settings.tl_preset == "dusk_to_dawn":
-        next_day = solar_events(day + timedelta(days=1), float(settings.latitude_deg), float(settings.longitude_deg), tz)
-        start, end = events.sunset, next_day.sunrise
-    else:  # custom: local hours of the chosen date; an end hour past 24 runs into the next day
-        midnight = datetime(day.year, day.month, day.day)
-        start = local_to_utc(midnight + timedelta(hours=float(settings.tl_start_hour)), tz)
-        end = local_to_utc(midnight + timedelta(hours=float(settings.tl_end_hour)), tz)
-    if start is None or end is None or end <= start:
         return None
-    return TimelapseSpec(start.astimezone(UTC), end.astimezone(UTC), int(frame_start), int(frame_end), settings.tl_pacing)
+    tz = zone(settings)
+    start = local_naive(settings)
+    end = start.replace(hour=0, minute=0) + timedelta(minutes=int(settings.tl_end_minutes))
+    if end <= start:
+        end += timedelta(days=1)
+    start_utc, end_utc = local_to_utc(start, tz).astimezone(UTC), local_to_utc(end, tz).astimezone(UTC)
+    if end_utc <= start_utc:
+        return None  # a few minutes across the hour that daylight saving skips
+    return TimelapseSpec(start_utc, end_utc, int(frame_start), int(frame_end), settings.tl_pacing)
+
+
+Span = tuple[datetime, datetime]
+
+
+def _span_on(settings, name: str, day: date) -> Span | None:
+    lat, lon, tz = float(settings.latitude_deg), float(settings.longitude_deg), zone(settings)
+    if name == "full_day":
+        midnight = datetime(day.year, day.month, day.day)
+        start, end = (local_to_utc(m, tz).astimezone(tz) for m in (midnight, midnight + timedelta(days=1)))
+    elif name == "milky_way_night":
+        window = milky_way_core_window(day, lat, lon, tz)
+        start, end = (None, None) if window is None else (window.start.astimezone(tz), window.end.astimezone(tz))
+    elif name == "dusk_to_dawn":
+        start, end = solar_events(day, lat, lon, tz).sunset, solar_events(day + timedelta(days=1), lat, lon, tz).sunrise
+    else:
+        first, last = _SOLAR_SPANS[name]
+        events = solar_events(day, lat, lon, tz)
+        start, end = getattr(events, first), getattr(events, last)
+    if start is None or end is None or end - start < timedelta(minutes=1):
+        return None
+    return start, end
+
+
+def span_times(settings, name: str) -> Span | None:
+    """Aware local start and end of span ``name`` for the chosen date and place, or ``None`` when it does not occur.
+
+    A span of the evening can start after midnight. One that starts on the chosen date is preferred, so that choosing the
+    same span again does not move the date on by a day."""
+    day = settings_date(settings)
+    tonight = _span_on(settings, name, day)
+    if tonight is not None and _to_minute(tonight[0]).date() == day:
+        return tonight
+    before = _span_on(settings, name, day - timedelta(days=1))
+    return before if before is not None and _to_minute(before[0]).date() == day else tonight
+
+
+def set_span(settings, start: datetime, end: datetime) -> None:
+    """Write local datetimes into the date, the time and the End Time (rounded to the minute)."""
+    set_local_time(settings, start)
+    end = _to_minute(end)
+    settings.tl_end_minutes = end.hour * 60 + end.minute
+
+
+def migrate_time(settings) -> None:
+    """Convert the time settings of a file saved before 2026-12-23, where the time could be solar time and a timelapse had
+    a span of its own. Writes nothing when neither was in use."""
+    tz = zone(settings)
+    if settings.time_mode == "solar":
+        utc = solar_to_utc(settings_date(settings), clock_hours(settings), float(settings.longitude_deg))
+        settings.time_mode = "clock"
+        set_local_time(settings, utc.astimezone(tz))
+    if settings.tl_enabled and settings.time_layout < 1:
+        if settings.tl_preset == "custom":
+            day = settings_date(settings)
+            midnight = datetime(day.year, day.month, day.day)
+            span = tuple(midnight + timedelta(hours=float(h)) for h in (settings.tl_start_hour, settings.tl_end_hour))
+            span = span if span[1] > span[0] else None
+        else:
+            span = _span_on(settings, settings.tl_preset, settings_date(settings))
+        if span is None:
+            settings.tl_enabled = False  # it showed the manual time
+        else:
+            set_span(settings, *span)
+        settings.time_layout = 1
+
+
+_timelapse_cache: dict[tuple, TimelapseSpec | None] = {}
+_TIMELAPSE_CACHE_LIMIT = 16
+
+
+def active_timelapse(settings) -> TimelapseSpec | None:
+    """The timelapse that sets the time now, or ``None`` when it is off or its frame range is reversed (manual time)."""
+    if not settings.tl_enabled:
+        return None
+    key = (
+        settings.hour12, settings.minute, settings.meridiem, settings.tl_end_minutes, settings.tl_pacing, settings.tl_frame_start, settings.tl_frame_end,
+        settings.year, settings.month, settings.day, settings.latitude_deg, settings.longitude_deg, settings.timezone,
+    )
+    if key not in _timelapse_cache:
+        if len(_timelapse_cache) >= _TIMELAPSE_CACHE_LIMIT:
+            _timelapse_cache.clear()
+        _timelapse_cache[key] = timelapse_spec(settings, settings.tl_frame_start, settings.tl_frame_end)
+    return _timelapse_cache[key]
+
+
+def clear_timelapse_cache() -> None:
+    _timelapse_cache.clear()
 
 
 # ---------------------------------------------------------------- readouts for the panels
 
 
 def place_readout(settings) -> list[str]:
-    """Lines for the Place panel: name, latitude/longitude, elevation, time zone with its current offset."""
-    lat, lon = float(settings.latitude_deg), float(settings.longitude_deg)
-    lines = [
-        settings.place_name or "Unnamed place",
-        f"{abs(lat):.4f}° {'N' if lat >= 0 else 'S'}, {abs(lon):.4f}° {'E' if lon >= 0 else 'W'}",
-        f"Elevation {float(settings.elevation_m):.0f} m",
-    ]
-    if zone_is_known(settings):
-        local = moment_utc(settings).astimezone(zone(settings))
-        lines.append(f"{settings.timezone}, {offset_label(local)}")
-    else:
+    """Lines for the Place panel: the name, and a warning when the time zone is unknown."""
+    lines = [settings.place_name or "Unnamed place"]
+    if not zone_is_known(settings):
         lines.append(f"Unknown time zone '{settings.timezone}': using UTC")
     return lines
 
@@ -474,6 +621,16 @@ def place_readout(settings) -> list[str]:
 def clock_text(dt: datetime) -> str:
     """12-hour clock text such as ``6:05 AM``."""
     return dt.strftime("%I:%M %p").lstrip("0")
+
+
+def minutes_text(minutes: int) -> str:
+    """``clock_text`` for whole minutes after midnight."""
+    return clock_text(datetime(2000, 1, 1) + timedelta(minutes=int(minutes)))
+
+
+def date_text(day: date) -> str:
+    """Date text such as ``Jun 5, 2026``."""
+    return f"{day:%b} {day.day}, {day.year}"
 
 
 def day_readout(settings) -> list[str]:

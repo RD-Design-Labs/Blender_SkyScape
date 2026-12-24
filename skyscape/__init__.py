@@ -11,19 +11,23 @@ __all__ = ["register", "unregister"]
 
 def register() -> None:
     """Register every Blender class this add-on defines: settings first, then operators, panels and handlers."""
-    from . import handlers, operators, panels, properties
+    from . import clock_dial, handlers, milkyway_download, operators, panels, properties
 
     properties.register()
     operators.register()
+    clock_dial.register()
+    milkyway_download.register()
     panels.register()
     handlers.register()
 
 
 def unregister() -> None:
     """Unregister in reverse order of ``register``."""
-    from . import handlers, operators, panels, properties
+    from . import clock_dial, handlers, milkyway_download, operators, panels, properties
 
     handlers.unregister()
     panels.unregister()
+    milkyway_download.unregister()
+    clock_dial.unregister()
     operators.unregister()
     properties.unregister()

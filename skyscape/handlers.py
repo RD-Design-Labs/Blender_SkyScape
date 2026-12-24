@@ -1,8 +1,8 @@
 """Blender app handlers: keep the sky in step with the frame, and rebuild what a file load loses.
 
 ``frame_change_handler`` runs after every frame change (viewport scrub, playback and render). For a scene with a SkyScape
-sky it computes the moment to show (the timelapse mapping when the timelapse is on, else the manual time, which may be
-keyframed) and calls ``driver.update_sky_time``, which writes runtime values on the scene. During a render it also
+sky it calls ``driver.update_sky_time``, which finds the moment to show (the timelapse mapping when the timelapse is on,
+else the manual time, which may be keyframed) and writes runtime values on the scene. During a render it also
 tags the scene (``scene.update_tag()``): without that an animation render can keep the first frame's values; that tag
 also re-bakes the world light probe, so the throttled probe refresh (``probe_refresh.note_sun``) is skipped. The
 render_init / render_complete / render_cancel handlers tell it a render is running, because a background render has
@@ -19,28 +19,13 @@ import types
 import bpy
 from bpy.app.handlers import persistent
 
+from .clock_dial import close_dial_handler
+from .properties import quiet, show_state_values
 from .sky import driver, probe_refresh
 from .sky.cloud_nodes import forget_noise
 from .sky.night_nodes import forget_star_image
 from .sky.scene_setup import find_owned, is_owned
 from .sky.table_image import complete_tables, forget_tables, stop_background_fill
-from .timeline import simulated_seconds_at_frame, time_at_frame
-
-_spec_cache: dict[tuple, object] = {}
-_SPEC_CACHE_LIMIT = 16
-
-
-def _spec_for(settings):
-    """The timelapse span for the settings, cached: finding sunrise and sunset costs far more than a frame update."""
-    key = (
-        settings.tl_preset, settings.tl_pacing, settings.tl_start_hour, settings.tl_end_hour, settings.tl_frame_start, settings.tl_frame_end,
-        settings.year, settings.month, settings.day, settings.latitude_deg, settings.longitude_deg, settings.timezone,
-    )
-    if key not in _spec_cache:
-        if len(_spec_cache) >= _SPEC_CACHE_LIMIT:
-            _spec_cache.clear()
-        _spec_cache[key] = driver.timelapse_spec(settings, settings.tl_frame_start, settings.tl_frame_end)
-    return _spec_cache[key]
 
 
 def _context_for(scene):
@@ -77,14 +62,8 @@ def _drive_sky(scene) -> None:
     handle = find_owned(_context_for(scene))
     if handle is None:
         return
-    spec = _spec_for(settings) if settings.tl_enabled else None
     in_render = rendering()
-    if spec is None:  # manual time (possibly keyframed), or a timelapse span that does not exist here
-        driver.update_sky_time(handle, settings, refresh_probe=not in_render)
-    else:
-        frame = scene.frame_current
-        utc = time_at_frame(spec, frame, float(settings.latitude_deg), float(settings.longitude_deg))
-        driver.update_sky_time(handle, settings, utc, simulated_seconds_at_frame(spec, frame), refresh_probe=not in_render)
+    driver.update_sky_time(handle, settings, refresh_probe=not in_render)
     if in_render:
         scene.update_tag()  # a render only sees runtime values a frame handler wrote if the scene is tagged; the viewport needs no tag
 
@@ -116,7 +95,7 @@ def render_done_handler(_scene=None, _depsgraph=None) -> None:
 @persistent
 def load_post_handler(_filepath=None) -> None:
     """After a file opens, drop cached images and rebuild every SkyScape sky (generated images are lost on save)."""
-    _spec_cache.clear()
+    driver.clear_timelapse_cache()
     forget_star_image()
     forget_tables()
     forget_noise()
@@ -125,9 +104,15 @@ def load_post_handler(_filepath=None) -> None:
         settings = getattr(scene, "skyscape", None)
         if settings is None or is_owned(scene):
             continue
+        try:
+            with quiet():
+                driver.migrate_time(settings)
+        except Exception as exc:  # a linked scene cannot be written
+            _report_once(scene, exc)
         handle = find_owned(_context_for(scene))
         if handle is not None:
             try:
+                show_state_values(settings)
                 driver.build_sky(handle, settings)
             except Exception as exc:  # one broken scene must not stop the others from being rebuilt
                 _report_once(scene, exc)
@@ -152,6 +137,7 @@ def undo_redo_post_handler(*_args) -> None:
 
 _HANDLERS = (
     ("frame_change_post", frame_change_handler),
+    ("load_pre", close_dial_handler),
     ("load_post", load_post_handler),
     ("undo_post", undo_redo_post_handler),
     ("redo_post", undo_redo_post_handler),
@@ -178,6 +164,6 @@ def unregister() -> None:
     global _render_depth
     for list_name, function in _HANDLERS:
         _remove_ours(getattr(bpy.app.handlers, list_name), function)
-    _spec_cache.clear()
+    driver.clear_timelapse_cache()
     stop_background_fill()
     _render_depth = 0

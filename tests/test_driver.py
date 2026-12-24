@@ -26,7 +26,7 @@ def make_settings(**over):
         "use_visibility_override": False, "visibility_km": 40.0, "use_haze_override": False, "haze": 0.2,
         "use_sun_strength": False, "sun_strength_w_m2": 900.0, "use_sun_color": False, "sun_color_k": 5800.0, "use_sun_angle": False, "sun_angle_deg": 0.53,
         "north_offset_deg": 0.0, "show_compass": True, "quality": "draft",
-        "tl_preset": "sunrise_to_sunset", "tl_start_hour": 6.0, "tl_end_hour": 20.0, "tl_pacing": "linear_time",
+        "tl_enabled": False, "tl_frame_start": 1, "tl_frame_end": 101, "tl_end_minutes": 1200, "time_layout": 1, "tl_preset": "sunrise_to_sunset", "tl_start_hour": 6.0, "tl_end_hour": 20.0, "tl_pacing": "linear_time",
     }
     values.update(over)
     return types.SimpleNamespace(**values)
@@ -43,12 +43,6 @@ def test_twelve_hour_fields_midnight_and_noon():
     assert driver.clock_hours(make_settings(hour12=12, meridiem="AM")) == 0.0
     assert driver.clock_hours(make_settings(hour12=12, meridiem="PM")) == 12.0
     assert driver.clock_hours(make_settings(hour12=1, minute=30, meridiem="PM")) == 13.5
-
-
-def test_solar_mode_puts_the_sun_due_south_at_solar_noon():
-    s = make_settings(time_mode="solar")
-    pos = sun_position(julian_day(driver.moment_utc(s)), s.latitude_deg, s.longitude_deg)
-    assert abs(pos.azimuth_deg - 180.0) < 0.5
 
 
 def test_day_past_month_end_is_clamped_not_an_error():
@@ -90,22 +84,85 @@ def test_yearly_events_look_forward_from_the_chosen_moment():
     assert driver.event_time(s, "full_moon") > driver.moment_utc(s)
 
 
-def test_timelapse_sunrise_to_sunset_spans_the_day():
-    s = make_settings()
-    spec = driver.timelapse_spec(s, 1, 250)
-    ev = driver.solar_events_for(s)
-    assert spec.start_utc == ev.sunrise.astimezone(UTC) and spec.end_utc == ev.sunset.astimezone(UTC)
+def _local(moment):
+    return moment.astimezone(get_tz("America/Los_Angeles")).replace(tzinfo=None)
+
+
+@pytest.mark.parametrize(("end_minutes", "end"), [(1200, datetime(2026, 6, 21, 20)), (360, datetime(2026, 6, 22, 6)), (720, datetime(2026, 6, 22, 12))])
+def test_timelapse_runs_from_the_time_to_the_end_time(end_minutes, end):
+    """From noon: an earlier end is on the next day, an equal one is 24 hours later."""
+    spec = driver.timelapse_spec(make_settings(tl_end_minutes=end_minutes), 1, 250)
+    assert (_local(spec.start_utc), _local(spec.end_utc)) == (datetime(2026, 6, 21, 12), end)
     assert (spec.frame_start, spec.frame_end, spec.pacing) == (1, 250, "linear_time")
 
 
-def test_timelapse_dusk_to_dawn_ends_the_next_morning():
-    spec = driver.timelapse_spec(make_settings(tl_preset="dusk_to_dawn"), 1, 100)
-    assert timedelta(hours=6) < spec.end_utc - spec.start_utc < timedelta(hours=12)
+def test_timelapse_over_a_daylight_saving_change_keeps_the_clock_times():
+    spec = driver.timelapse_spec(make_settings(month=3, day=7, hour12=8, tl_end_minutes=480), 1, 100)  # 8 PM to 8 AM, clocks go forward
+    assert spec.end_utc - spec.start_utc == timedelta(hours=11)
+    assert _local(spec.end_utc) == datetime(2026, 3, 8, 8)
 
 
-def test_timelapse_with_missing_event_is_none():
+@pytest.mark.parametrize("name", [i[0] for i in driver.SPAN_ITEMS])
+def test_every_span_gives_plain_times_that_run_forward(name):
+    s = make_settings()
+    start, end = driver.span_times(s, name)
+    assert timedelta(minutes=10) < end - start <= timedelta(hours=24)
+    driver.set_span(s, start, end)
+    spec = driver.timelapse_spec(s, 1, 100)
+    assert abs(spec.start_utc - start) <= timedelta(seconds=30) and abs(spec.end_utc - end) <= timedelta(seconds=30)
+
+
+def test_spans_match_the_events_they_name():
+    s = make_settings()
+    events = driver.solar_events_for(s)
+    assert driver.span_times(s, "sunrise_to_sunset") == (events.sunrise, events.sunset)
+    assert driver.span_times(s, "sunset_to_dark") == (events.sunset, events.astro_dusk)
+    start, end = driver.span_times(s, "dusk_to_dawn")
+    assert start == events.sunset and (end.date() - start.date()).days == 1
+
+
+@pytest.mark.parametrize("month", [3, 4, 5, 6, 7, 8, 9])
+def test_choosing_a_span_twice_does_not_move_the_date_on(month):
+    """The Milky Way window can start after midnight, so on the next date."""
+    s = make_settings(month=month, day=10, latitude_deg=34.05, longitude_deg=-118.24)  # Los Angeles: a window in every one of these months
+    driver.set_span(s, *driver.span_times(s, "milky_way_night"))
+    first = (driver.local_naive(s), s.tl_end_minutes)
+    driver.set_span(s, *driver.span_times(s, "milky_way_night"))
+    assert (driver.local_naive(s), s.tl_end_minutes) == first
+
+
+def test_a_span_that_does_not_occur_is_none():
     s = make_settings(latitude_deg=78.2232, longitude_deg=15.6267, timezone="Arctic/Longyearbyen")
-    assert driver.timelapse_spec(s, 1, 100) is None
+    assert driver.span_times(s, "sunrise_to_sunset") is None
+    assert driver.span_times(s, "full_day") is not None
+
+
+def test_a_solar_time_from_an_older_file_becomes_the_same_moment_on_the_clock():
+    s = make_settings(time_mode="solar", time_layout=0)
+    driver.migrate_time(s)
+    assert s.time_mode == "clock"
+    pos = sun_position(julian_day(driver.moment_utc(s)), s.latitude_deg, s.longitude_deg)
+    assert abs(pos.azimuth_deg - 180.0) < 0.5
+
+
+def test_an_older_files_timelapse_keeps_its_span():
+    s = make_settings(tl_enabled=True, time_layout=0, tl_preset="custom", tl_start_hour=5.5, tl_end_hour=27.0)
+    driver.migrate_time(s)
+    spec = driver.timelapse_spec(s, 1, 100)
+    assert (_local(spec.start_utc), _local(spec.end_utc)) == (datetime(2026, 6, 21, 5, 30), datetime(2026, 6, 22, 3))
+    s.minute = 45
+    driver.migrate_time(s)  # once only
+    assert s.minute == 45
+    sunrise = make_settings(tl_enabled=True, time_layout=0)
+    driver.migrate_time(sunrise)
+    assert abs(driver.timelapse_spec(sunrise, 1, 100).start_utc - driver.solar_events_for(sunrise).sunrise) <= timedelta(seconds=30)
+
+
+def test_migration_leaves_settings_nobody_used_alone():
+    s = make_settings(time_layout=0)
+    before = dict(vars(s))
+    driver.migrate_time(s)
+    assert vars(s) == before
 
 
 def test_state_json_round_trips_and_bad_text_is_none():
@@ -124,20 +181,39 @@ def test_overrides_apply_on_top_of_the_stored_state():
     assert driver.current_state(s).visibility_km != 12.0  # the stored state is untouched
 
 
-def test_regenerate_with_a_lock_keeps_the_locked_group():
+def test_layers_lock_holds_only_while_randomizing():
     s = make_settings(condition=0.7)
     driver.regenerate_state(s)
     before = driver.current_state(s)
     s.seed, s.lock_layers = 999, True
-    driver.regenerate_state(s)
+    driver.regenerate_state(s, randomizing=True)
     assert driver.current_state(s).layers == before.layers
+    driver.regenerate_state(s)
+    assert driver.current_state(s).layers != before.layers
 
 
-def test_place_readout_lines():
-    lines = driver.place_readout(make_settings())
-    assert lines[0] == "Seattle" and "47.6062" in lines[1] and "N" in lines[1] and "W" in lines[1]
-    assert "56 m" in lines[2] and "America/Los_Angeles" in lines[3] and "PDT" in lines[3]
-    assert "Unknown time zone" in driver.place_readout(make_settings(timezone="Nowhere/Land"))[3]
+def test_a_locked_condition_or_layer_set_never_blocks_the_slider():
+    """Owner report: with Sky Condition locked, dragging the slider changed nothing."""
+    s = make_settings(condition=0.2, lock_condition=True, lock_layers=True)
+    driver.regenerate_state(s)
+    s.condition = 1.0
+    state = driver.regenerate_state(s)
+    assert state.condition == 1.0 and {layer.kind for layer in state.layers} & {"stratus", "altostratus"}
+
+
+def test_wind_and_haze_locks_hold_when_the_slider_moves():
+    s = make_settings(condition=0.7, lock_wind=True, lock_haze=True)
+    before = driver.regenerate_state(s)
+    s.condition, s.seed = 0.95, 5
+    after = driver.regenerate_state(s)
+    assert (after.visibility_km, after.haze) == (before.visibility_km, before.haze)
+    assert after.layers[0].wind_speed_ms == before.layers[0].wind_speed_ms
+    assert after.layers[0].wind_direction_deg == before.layers[0].wind_direction_deg
+
+
+def test_place_readout_is_the_name_and_a_warning_only_when_needed():
+    assert driver.place_readout(make_settings()) == ["Seattle"]
+    assert driver.place_readout(make_settings(timezone="Nowhere/Land")) == ["Seattle", "Unknown time zone 'Nowhere/Land': using UTC"]
 
 
 def test_day_readout_normal_and_polar():
@@ -159,3 +235,40 @@ def test_haze_override_changes_the_visibility_the_sky_is_built_with(ui_scene):
     assert hazy < clear
     s.use_visibility_override, s.visibility_km = True, 33.0
     assert driver.effective_state(s).visibility_km == pytest.approx(33.0)  # an explicit visibility still wins
+
+
+def _at_frame(frame, **over):
+    """Settings whose scene stands at ``frame`` with the timelapse on."""
+    return make_settings(tl_enabled=True, id_data=types.SimpleNamespace(frame_current=frame), **over)
+
+
+def test_current_moment_is_the_frames_time_while_the_timelapse_is_on():
+    s = _at_frame(1, hour12=2, meridiem="AM", tl_end_minutes=1320)
+    moment = driver.current_moment(s)
+    assert moment.timelapse and moment.utc == datetime(2026, 6, 21, 9, 0, tzinfo=UTC)  # 2 AM PDT
+    s.id_data.frame_current = 101
+    assert driver.current_moment(s).utc == datetime(2026, 6, 22, 5, 0, tzinfo=UTC)
+
+
+def test_current_moment_is_the_manual_time_without_a_usable_timelapse():
+    off = make_settings()
+    reversed_range = _at_frame(1, tl_frame_start=100, tl_frame_end=50)
+    for s in (off, reversed_range):
+        moment = driver.current_moment(s)
+        assert (moment.timelapse, moment.utc, moment.simulated_seconds) == (False, driver.moment_utc(s), 43200.0)
+
+
+def test_shift_month_clamps_the_day_and_the_year():
+    assert driver.shift_month(date(2026, 1, 31), 1) == date(2026, 2, 28)
+    assert driver.shift_month(date(2026, 1, 15), -1) == date(2025, 12, 15)
+    assert driver.shift_month(date(2028, 2, 29), 12) == date(2029, 2, 28)
+    assert driver.shift_month(date(1900, 1, 5), -1) == date(1900, 1, 5)
+    assert driver.shift_month(date(2200, 6, 5), 12) == date(2200, 12, 5)
+
+
+def test_set_clock_minutes_writes_the_fields():
+    s = make_settings()
+    for minutes, fields in ((0, (12, 0, "AM")), (750, (12, 30, "PM")), (1439, (11, 59, "PM"))):
+        driver.set_clock_minutes(s, minutes)
+        assert (s.hour12, s.minute, s.meridiem) == fields
+        assert driver.clock_hours(s) * 60 == pytest.approx(minutes)

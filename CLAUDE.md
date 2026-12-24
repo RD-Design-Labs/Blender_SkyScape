@@ -29,7 +29,7 @@ Ideas, to-dos and finished work follow the `idea` skill's conveyor: `Docs/Ideas/
 - Astronomy is deterministic and pure Python (`skyscape/astro/`, no `bpy` import). The random seed only
   varies weather-like parameters, never astronomy.
 - Never declare a manifest permission the code does not use. Network use is limited to the optional
-  online city lookup and the map picker, and the add-on must be fully usable offline.
+  online city lookup, the map picker and the Milky Way download (approved 2026-12-23), and the add-on must be fully usable offline.
 - Bundled data stays small (a few MB). If it nears tens of MB, stop and ask. Credit every data source in the README.
 
 ## Working Style & Git

@@ -3,6 +3,29 @@
 Tagged entries for Blender and tooling surprises. grep by symptom or `[tag]`. Newest first.
 Format: `## [tag] Short title (YYYY-MM-DD)` then what happened, why, and what to do instead.
 
+## [equirect-pole] Anything a pixel wide in an equirectangular map is a ray at the pole (2026-12-23)
+Owner report: the Milky Way pinched at the celestial pole and stars were stretched toward it. The projection was right. A row at declination d has
+as many pixels as the equator for cos(d) of the length, so a round blob painted in pixels is 1/cos(d) times too narrow on the sky (Kochab: 3.7 to 1).
+NASA's 8K original widens its stars for this, but averaging square blocks down to 2K removes it. Now `milkyway_map.even_grain` smooths each row
+along right ascension, and the star map holds only WHICH star is near a pixel (direction and colour, sampled `Closest`): the shader draws the dot from
+the true angle. The direction image needs `use_half_precision = False`; half floats are 0.03 degrees apart, a dot's own width.
+Visible size comes from peak and width: a Gaussian of sigma s and peak P shows out to s*sqrt(2 ln(P/threshold)), so bright stars at sigma 0.12 degrees
+were about 1 degree across. Checked by eye at +3.5 stops: the rays do not show at normal exposure.
+
+## [exr-dwaa] Storing a big HDR map small, and which writer works in Blender 5.0 (2026-12-23)
+NASA's 8192x4096 half-float Milky Way (137 MB) as DWAA EXR: quality 90 is 43.6 MB (2.9% RMS error), 60 is 20.4 MB (9.2%), 30 is 14.2 MB (14.3%),
+each about 2 to 5 s through `image.save_render(path, scene=scene)` with the scene's `image_settings`. WebP at quality 95 is 8 bit and took 61 s.
+Blender bundles OpenImageIO, which can do this in a thread in 5.1 to 5.3, but the same code wrote nothing in 5.0.1 (cause not found), so SkyScape
+uses Blender's own saver on the main thread.
+
+## [pixels-working-space] `image.pixels` is in the file's working space (2026-12-23)
+In an ACEScg file, `pixels` of a float image marked Linear Rec.709 returns ACEScg numbers, and saving through a scene converts too. To copy numbers
+unchanged, set the image to Non-Color first. `bpy.data.colorspace.working_space` is read-only; `bpy.ops.wm.set_working_color_space` changes it.
+
+## [extension-user-folder] `extension_path_user` needs an extension package (2026-12-23)
+`bpy.utils.extension_path_user(package)` raises `ValueError` unless the package is `bl_ext.<repo>.<id>`, so it fails in tests that import the
+checkout as plain `skyscape`. With the repo linked in as an extension it gives a folder outside the repo, one per Blender version.
+
 ## [solar-events] How the daily events are defined, and what they were checked against (2026-12-11)
 Every event is the sun's CENTRE crossing a fixed elevation (sunrise/sunset -0.833, civil -6, nautical -12, astronomical -18,
 blue hour -8 to -4, golden hour -4 to +6). Morning events are searched between the preceding solar midnight and solar noon,
@@ -398,3 +421,24 @@ against 0.9 s with MANUAL 512. Set only on worlds SkyScape owns.
 ## [ui] [sun-position] The Sun Position add-on's "Sky Texture" list shows every world node (2026-12-23)
 The long list of SkyScape entries there was not textures but the nodes of the World's top level (143). They now sit in one group, so
 the list has 3.
+
+## [ui] [popup] A popup that stays open between clicks: `wm.call_panel` with `keep_open=True` (2026-12-23)
+Operator buttons inside such a popup can be clicked again and again, and its draw runs after each one. The panel needs
+`bl_options = {"INSTANCED"}`, or it is listed in the sidebar too. The calendar uses this.
+
+## [ui] [gpu] [test] Drawing over the viewport: what bites (2026-12-23)
+(1) `preferences.system.ui_scale` is **0.0 in background Blender**: anything sized by it collapses to a point, so tests need a
+stand-in. (2) A draw handler runs for every 3D viewport: compare `context.region.as_pointer()`. (3) After an undo every Python
+reference to scene data is stale, and reading one **crashes** Blender (access violation), so look settings up again on every event.
+(4) Semi-transparent edges let bright scene objects shine through a panel: mix the colour yourself and draw it opaque.
+
+## [test] [gui] A GUI test script that quits Blender overwrites the user's recovery file (2026-12-23)
+`wm.quit_blender` writes `quit.blend` into the shared temp folder, which is what File > Recover > Last Session opens. Give the test
+process its own `TEMP` and `TMP`, and leave with `os._exit(0)`.
+
+## [clouds] [sun] Compositing by alpha does not hide the sun disc (2026-12-23)
+The owner saw the sun, moon and Milky Way "in front of" the clouds. The order was right; the disc is about 300,000 times brighter than
+the sky, so the 5% a 95% opaque stratus lets through was still 5,000 times brighter than the cloud. Clouds now go over the plain sky, and the
+light of the disc, moon and stars is added after them, dimmed by `cloud_nodes.celestial_transmittance` (exponential, by cloud kind).
+A first formula that used only alpha failed: a 60% dense patch of an overcast has the alpha of cirrus. Test the disc at several seeds.
+Measuring trap: switching `image_settings.file_format` to PNG and back to OPEN_EXR leaves `color_depth` at 16, which clips at 65504: set "32".
