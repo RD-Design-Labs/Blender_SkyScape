@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.1.2 (2026-12-23)
+A simpler panel and a better night sky.
+
 - Fixed: changing a setting while the timelapse was on showed the manual time (often mid-day) until the next frame change. The sky
   now always shows the current frame's time, and timelapse settings take effect at once.
 - Fixed: the Sky Condition slider did nothing while Condition or Layers was locked.
