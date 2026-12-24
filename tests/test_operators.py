@@ -82,6 +82,49 @@ def test_randomize_respects_locks(ui_scene):
     assert driver.current_state(s).layers != layers
 
 
+def test_randomize_picks_a_new_condition_unless_it_is_held(ui_scene, monkeypatch):
+    """The Layers lock holds the condition too, or the slider would disagree with the clouds on screen."""
+    monkeypatch.setattr(operators.random, "random", lambda: 0.914)
+    s = ui_scene.skyscape
+    for lock in ("lock_condition", "lock_layers"):
+        setattr(s, lock, True)
+        bpy.ops.skyscape.randomize()
+        assert s.condition == pytest.approx(0.35), lock
+        setattr(s, lock, False)
+    bpy.ops.skyscape.randomize()
+    assert s.condition == pytest.approx(0.91)
+    assert driver.current_state(s).condition == pytest.approx(0.91)
+
+
+def _shown(s):
+    return (s.wind_speed_ms, s.wind_direction_deg, s.visibility_km, s.haze)
+
+
+def _in_the_sky(s):
+    state = driver.current_state(s)
+    return pytest.approx((state.layers[0].wind_speed_ms, state.layers[0].wind_direction_deg, state.visibility_km, state.haze), rel=1e-5)
+
+
+def test_the_fields_show_the_randomized_values(ui_scene):
+    s = ui_scene.skyscape
+    bpy.ops.skyscape.create_sky()
+    assert _shown(s) == _in_the_sky(s)
+    bpy.ops.skyscape.randomize()
+    assert _shown(s) == _in_the_sky(s)
+    s.condition = 0.8
+    assert _shown(s) == _in_the_sky(s)
+
+
+def test_an_override_keeps_its_value_and_gives_the_skys_back_when_turned_off(ui_scene):
+    s = ui_scene.skyscape
+    s.use_wind_override = s.use_haze_override = s.use_visibility_override = True
+    s.wind_speed_ms, s.wind_direction_deg, s.haze, s.visibility_km = 21.0, 45.0, 0.77, 123.0
+    bpy.ops.skyscape.randomize()
+    assert _shown(s) == pytest.approx((21.0, 45.0, 123.0, 0.77))
+    s.use_wind_override = s.use_haze_override = s.use_visibility_override = False
+    assert _shown(s) == _in_the_sky(s)
+
+
 def test_randomize_never_changes_the_astronomy(ui_scene):
     bpy.ops.skyscape.create_sky()
     handle = find_owned(bpy.context)

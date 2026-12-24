@@ -67,11 +67,21 @@ class SKYSCAPE_PT_place(_Base, Panel):
         layout.prop(s, "coordinates_text", text="", placeholder="Or paste latitude, longitude")
         box = layout.box()
         _lines(box, driver.place_readout(s))
+
+
+class SKYSCAPE_PT_manual(_Base, Panel):
+    bl_idname = "SKYSCAPE_PT_manual"
+    bl_label = "Manual"
+    bl_parent_id = "SKYSCAPE_PT_place"
+    bl_options = {"DEFAULT_CLOSED"}
+
+    def draw(self, context):
+        s, layout = _settings(context), self.layout
         col = layout.column(align=True)
         col.prop(s, "latitude_deg")
         col.prop(s, "longitude_deg")
         col.prop(s, "elevation_m")
-        col.prop(s, "timezone", text="Time zone")
+        layout.prop(s, "timezone", text="Time zone")
 
 
 class SKYSCAPE_PT_time(_Base, Panel):
@@ -116,6 +126,10 @@ class SKYSCAPE_PT_timelapse(_Base, Panel):
         layout.operator("skyscape.bake_timelapse", icon="TIME")
 
 
+def _lock(row, s, name: str, text: str):
+    row.prop(s, name, text=text, toggle=True, icon="LOCKED" if getattr(s, name) else "UNLOCKED")
+
+
 class SKYSCAPE_PT_sky(_Base, Panel):
     bl_idname = "SKYSCAPE_PT_sky"
     bl_label = "Sky"
@@ -129,11 +143,11 @@ class SKYSCAPE_PT_sky(_Base, Panel):
         row.prop(s, "seed")
         row.operator("skyscape.randomize", text="", icon="FILE_REFRESH")
         row = layout.row(align=True)
-        row.prop(s, "lock_condition", text="Condition", toggle=True, icon="LOCKED")
-        row.prop(s, "lock_wind", text="Wind", toggle=True, icon="LOCKED")
+        _lock(row, s, "lock_condition", "Condition")
+        _lock(row, s, "lock_wind", "Wind")
         row = layout.row(align=True)
-        row.prop(s, "lock_layers", text="Layers", toggle=True, icon="LOCKED")
-        row.prop(s, "lock_haze", text="Haze", toggle=True, icon="LOCKED")
+        _lock(row, s, "lock_layers", "Layers")
+        _lock(row, s, "lock_haze", "Haze")
         layout.prop(s, "quality")
 
 
@@ -245,6 +259,7 @@ class SKYSCAPE_PT_north_scene(_Base, Panel):
 CLASSES = (
     SKYSCAPE_PT_main,
     SKYSCAPE_PT_place,
+    SKYSCAPE_PT_manual,
     SKYSCAPE_PT_time,
     SKYSCAPE_PT_timelapse,
     SKYSCAPE_PT_sky,

@@ -30,7 +30,7 @@ from ..astro.solartime import solar_to_utc
 from ..astro.stars import sky_rotation_matrix
 from ..astro.sun import sun_position
 from ..astro.timeutil import julian_day
-from ..geo.tz import get_tz, local_to_utc, offset_label
+from ..geo.tz import get_tz, local_to_utc
 from ..timeline import TimelapseSpec, simulated_seconds_at_frame, time_at_frame
 from .cloud_nodes import build_clouds, clouds_runtime, layers_runtime, refill_noise
 from .cloudmodel import VISIBILITY_RANGE_KM, CloudLayer, Locks, SkyState, build_sky_state, effective_cloud_cover
@@ -216,8 +216,10 @@ def state_from_json(text: str) -> SkyState | None:
         return None
 
 
-def locks_of(settings) -> Locks:
-    return Locks(condition=settings.lock_condition, wind=settings.lock_wind, layers=settings.lock_layers, haze=settings.lock_haze)
+def locks_of(settings, randomizing: bool) -> Locks:
+    """The locks that apply. Wind and haze always hold; the cloud layers hold only against Randomize, so the Sky Condition
+    slider and the seed work by hand. The condition needs none: Randomize leaves a locked slider alone."""
+    return Locks(wind=settings.lock_wind, layers=settings.lock_layers and randomizing, haze=settings.lock_haze)
 
 
 def current_state(settings) -> SkyState:
@@ -226,10 +228,10 @@ def current_state(settings) -> SkyState:
     return stored if stored is not None else build_sky_state(float(settings.condition), int(settings.seed))
 
 
-def regenerate_state(settings) -> SkyState:
-    """Redraw the cloud state from condition and seed, keeping whatever the locks hold from the previous state."""
+def regenerate_state(settings, randomizing: bool = False) -> SkyState:
+    """Redraw the cloud state from condition and seed, keeping whatever the locks hold (``locks_of``) from the previous state."""
     previous = current_state(settings)
-    state = build_sky_state(float(settings.condition), int(settings.seed), locks_of(settings), previous)
+    state = build_sky_state(float(settings.condition), int(settings.seed), locks_of(settings, randomizing), previous)
     settings.sky_state_json = state_to_json(state)
     return state
 
@@ -505,17 +507,9 @@ def clear_timelapse_cache() -> None:
 
 
 def place_readout(settings) -> list[str]:
-    """Lines for the Place panel: name, latitude/longitude, elevation, time zone with its current offset."""
-    lat, lon = float(settings.latitude_deg), float(settings.longitude_deg)
-    lines = [
-        settings.place_name or "Unnamed place",
-        f"{abs(lat):.4f}° {'N' if lat >= 0 else 'S'}, {abs(lon):.4f}° {'E' if lon >= 0 else 'W'}",
-        f"Elevation {float(settings.elevation_m):.0f} m",
-    ]
-    if zone_is_known(settings):
-        local = moment_utc(settings).astimezone(zone(settings))
-        lines.append(f"{settings.timezone}, {offset_label(local)}")
-    else:
+    """Lines for the Place panel: the name, and a warning when the time zone is unknown."""
+    lines = [settings.place_name or "Unnamed place"]
+    if not zone_is_known(settings):
         lines.append(f"Unknown time zone '{settings.timezone}': using UTC")
     return lines
 

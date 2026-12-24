@@ -124,20 +124,39 @@ def test_overrides_apply_on_top_of_the_stored_state():
     assert driver.current_state(s).visibility_km != 12.0  # the stored state is untouched
 
 
-def test_regenerate_with_a_lock_keeps_the_locked_group():
+def test_layers_lock_holds_only_while_randomizing():
     s = make_settings(condition=0.7)
     driver.regenerate_state(s)
     before = driver.current_state(s)
     s.seed, s.lock_layers = 999, True
-    driver.regenerate_state(s)
+    driver.regenerate_state(s, randomizing=True)
     assert driver.current_state(s).layers == before.layers
+    driver.regenerate_state(s)
+    assert driver.current_state(s).layers != before.layers
 
 
-def test_place_readout_lines():
-    lines = driver.place_readout(make_settings())
-    assert lines[0] == "Seattle" and "47.6062" in lines[1] and "N" in lines[1] and "W" in lines[1]
-    assert "56 m" in lines[2] and "America/Los_Angeles" in lines[3] and "PDT" in lines[3]
-    assert "Unknown time zone" in driver.place_readout(make_settings(timezone="Nowhere/Land"))[3]
+def test_a_locked_condition_or_layer_set_never_blocks_the_slider():
+    """Owner report: with Sky Condition locked, dragging the slider changed nothing."""
+    s = make_settings(condition=0.2, lock_condition=True, lock_layers=True)
+    driver.regenerate_state(s)
+    s.condition = 1.0
+    state = driver.regenerate_state(s)
+    assert state.condition == 1.0 and {layer.kind for layer in state.layers} & {"stratus", "altostratus"}
+
+
+def test_wind_and_haze_locks_hold_when_the_slider_moves():
+    s = make_settings(condition=0.7, lock_wind=True, lock_haze=True)
+    before = driver.regenerate_state(s)
+    s.condition, s.seed = 0.95, 5
+    after = driver.regenerate_state(s)
+    assert (after.visibility_km, after.haze) == (before.visibility_km, before.haze)
+    assert after.layers[0].wind_speed_ms == before.layers[0].wind_speed_ms
+    assert after.layers[0].wind_direction_deg == before.layers[0].wind_direction_deg
+
+
+def test_place_readout_is_the_name_and_a_warning_only_when_needed():
+    assert driver.place_readout(make_settings()) == ["Seattle"]
+    assert driver.place_readout(make_settings(timezone="Nowhere/Land")) == ["Seattle", "Unknown time zone 'Nowhere/Land': using UTC"]
 
 
 def test_day_readout_normal_and_polar():

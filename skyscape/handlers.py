@@ -19,6 +19,7 @@ import types
 import bpy
 from bpy.app.handlers import persistent
 
+from .properties import show_state_values
 from .sky import driver, probe_refresh
 from .sky.cloud_nodes import forget_noise
 from .sky.night_nodes import forget_star_image
@@ -105,6 +106,7 @@ def load_post_handler(_filepath=None) -> None:
         handle = find_owned(_context_for(scene))
         if handle is not None:
             try:
+                show_state_values(settings)
                 driver.build_sky(handle, settings)
             except Exception as exc:  # one broken scene must not stop the others from being rebuilt
                 _report_once(scene, exc)

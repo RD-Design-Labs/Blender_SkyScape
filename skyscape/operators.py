@@ -54,6 +54,7 @@ class SKYSCAPE_OT_create_sky(Operator):
             handle = create_sky(context, settings.scene_mode)
         if not settings.sky_state_json:
             driver.regenerate_state(settings)
+        properties.show_state_values(settings)
         driver.build_sky(handle, settings)
         return {"FINISHED"}
 
@@ -188,14 +189,16 @@ class SKYSCAPE_OT_apply_event(Operator):
 class SKYSCAPE_OT_randomize(Operator):
     bl_idname = "skyscape.randomize"
     bl_label = "Randomize"
-    bl_description = "New random seed: reshuffles clouds, wind and haze within realistic limits. Locked groups keep their values. Never changes the astronomy"
+    bl_description = "New random sky: picks a Sky Condition and reshuffles clouds, wind and haze within realistic limits. Locked groups keep their values. Never changes the astronomy"
     bl_options = {"REGISTER", "UNDO"}
 
     def execute(self, context):
         settings = _settings(context)
         with properties.quiet():
             settings.seed = random.randrange(2**31)
-            driver.regenerate_state(settings)
+            if not (settings.lock_condition or settings.lock_layers):  # locked layers belong to the condition they were made for
+                settings.condition = round(random.random(), 2)
+            driver.regenerate_state(settings, randomizing=True)
         properties.refresh_structure(settings)
         return {"FINISHED"}
 

@@ -47,17 +47,32 @@ def refresh_time(settings, _context=None) -> None:
 
 
 def refresh_state(settings, _context=None) -> None:
-    """Update callback for the sky condition and seed: redraw the cloud layers (honouring locks), then rebuild."""
+    """Update callback for the sky condition and seed: redraw the cloud layers (wind and haze locks hold), then show them."""
     if _quiet_depth:
         return
     driver.regenerate_state(settings)
     refresh_structure(settings)
 
 
+def show_state_values(settings) -> None:
+    """Write the sky's own wind (lowest cloud layer), visibility and haze into the fields whose override is off, so the
+    panel shows the current sky. A field the user overrides is never touched."""
+    state = driver.current_state(settings)
+    with quiet():
+        if not settings.use_wind_override and state.layers:
+            settings.wind_speed_ms = state.layers[0].wind_speed_ms
+            settings.wind_direction_deg = state.layers[0].wind_direction_deg
+        if not settings.use_visibility_override:
+            settings.visibility_km = state.visibility_km
+        if not settings.use_haze_override:
+            settings.haze = state.haze
+
+
 def refresh_structure(settings, _context=None) -> None:
     """Update callback for weather, atmosphere, elevation and quality: show them (nodes are only rebuilt for a new tier)."""
     if _quiet_depth:
         return
+    show_state_values(settings)
     handle = _handle_for(settings)
     if handle is not None:
         driver.refresh_sky(handle, settings)
