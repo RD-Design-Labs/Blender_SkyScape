@@ -1,15 +1,15 @@
 """Moving cloud shadows: a large invisible plane at cloud altitude whose material casts a partly transparent shadow. Needs bpy.
 
-The material's alpha is built from the same ``SkyScape Cloud Density`` node group the sky shader uses, evaluated where a ray
-from the ground toward the sun crosses each shadow-casting layer (the plane stands in for the lowest layer; the others are
-reached by shifting along the sun direction), so shadows line up with the clouds overhead and drift with the same wind clock.
+The material's alpha is built from the same cloud density field the sky shader shows (``cloud_nodes``), evaluated where a ray from the ground toward the sun crosses each shadow-casting layer (the plane
+stands in for the lowest layer; the others are reached by shifting along the sun direction), so shadows line up with the
+clouds overhead and drift with the same wind clock.
 Thin high cloud (cirrus, cirrostratus, cirrocumulus) casts no shadow here: the Sun strength already carries its dimming.
 
-The material reads the moment from the user scene's runtime values (``runtime``): the wind clock ``cloud_clock_s`` and
-``sun_direction``. Each layer's wind vector and its rise above the plane (``rise_m``) are build-time constants; the shift
-along the sun, ``(sx, sy, 0) * rise_m / max(sz, 0.1)``, is computed in nodes. The material is per user scene and the plane
-is rendered by that scene, so the View Layer attributes read the right scene's values. Per frame only the plane object
-moves (``update_shadow_plane``); no node is written.
+The shader must stay as cheap as it can be: whenever the sun or a cloud moves, EEVEE shades every shadow-map texel the plane
+covers. Evaluating noise there hung the GPU driver, and reading the values as View Layer attributes, as the sky does, cost
+more than the texture reads. So everything the shader needs sits on the plane's own corners as mesh attributes, written per
+frame (``update_shadow_plane``): a layer's noise coordinate is linear across the plane, so interpolating the corners gives it
+exactly. Neither time nor weather edits a node.
 
 The plane keeps its pattern in world coordinates and only its footprint follows the camera, so it never ends.
 Units: metres, seconds, degrees at the cloud-model boundary, radians inside nodes.
@@ -18,85 +18,73 @@ Units: metres, seconds, degrees at the cloud-model boundary, radians inside node
 import math
 
 import bpy
+import numpy as np
 
 from ..constants import FOR_SCENE_PROP, OWNED_PROP, Quality, owned_name
-from .cloud_nodes import EVOLUTION_SECONDS, KIND_SHAPE, NOISE_DETAIL, _wind_angle_rad, _wind_to_vector, density_group
+from .cloud_nodes import MIN_LIFT_SINE, shadow_base_m, shadow_density_group, shadow_layers, shadow_values
 from .cloudmodel import CloudLayer
 from .nodebuilder import NodeBuilder
-from .runtime import runtime_socket
 from .scene_setup import SkyHandle
 
 SHADOW_HALF_SIZE_M = 32000.0  # 64 km across: a low sun throws cloud shadows up to about 30 km
 MAX_SUN_OFFSET_M = SHADOW_HALF_SIZE_M - 10000.0  # the camera stays at least 10 km inside the edge
-NO_SHADOW_KINDS = ("cirrus", "cirrostratus", "cirrocumulus")
 MATERIAL_NAME = owned_name("Cloud Shadow")
+QUALITY_PROP = "skyscape_quality"  # on the material: the tier it was built for
 BASE_ALTITUDE_PROP = "skyscape_base_altitude_m"  # on the plane: the lowest shadow layer's altitude, metres
-MIN_LIFT_SINE = 0.1  # the sun elevation sine below which the shift along the sun stops growing
 
 
-def shadow_layers(layers: tuple[CloudLayer, ...]) -> list[CloudLayer]:
-    """The layers that cast shadows, lowest first."""
-    return sorted((layer for layer in layers if layer.kind not in NO_SHADOW_KINDS), key=lambda layer: layer.base_altitude_m)
+def corner_attribute(slot: int, field: str) -> str:
+    """Name of the plane's mesh attribute holding ``field`` of the ``slot``-th shadow-casting layer."""
+    return f"skyscape_shadow{slot}_{field}"
 
 
-def _build_material(layers: list[CloudLayer], quality: Quality, user_scene_name: str) -> "bpy.types.Material":
-    name = f"{MATERIAL_NAME} {user_scene_name}"  # one per user scene: another scene's sky must keep its own
+def _write_corners(mesh: "bpy.types.Mesh", slot: int, field: str, values) -> None:
+    kind, member = ("FLOAT", "value") if field == "opacity" else ("FLOAT_VECTOR", "vector")
+    name = corner_attribute(slot, field)
+    attribute = mesh.attributes.get(name)
+    if attribute is None:
+        attribute = mesh.attributes.new(name, kind, "POINT")
+    attribute.data.foreach_set(member, np.asarray(values, dtype=np.float32).ravel())
+
+
+def _material(quality: Quality, slots: int, user_scene_name: str) -> "bpy.types.Material":
+    """The shadow material of a user scene for a tier and a number of layer slots, built on first use. One per slot count,
+    kept: a layer that casts nothing would cost as much as one that does, and going back to a count compiles nothing."""
+    name = f"{MATERIAL_NAME} {user_scene_name} {slots}"  # one set per user scene: another scene's sky must keep its own
     old = bpy.data.materials.get(name)
     if old is not None and old.get(OWNED_PROP):
+        if old.get(QUALITY_PROP) == quality:
+            return old
         bpy.data.materials.remove(old)
     mat = bpy.data.materials.new(name)
     mat[OWNED_PROP] = True
     mat[FOR_SCENE_PROP] = user_scene_name
+    mat[QUALITY_PROP] = quality
     tree = mat.node_tree
     tree.nodes.clear()
     b = NodeBuilder(tree)
-    geo = b.add("ShaderNodeNewGeometry", "Position", 0)
-    dens = density_group()
-    clock = runtime_socket(b, "cloud_clock_s", 0)
-    sun = b.add("ShaderNodeSeparateXYZ", "Sun Components", 0)
-    b.link(runtime_socket(b, "sun_direction", 0), sun.inputs[0])
-    sun_flat = b.add("ShaderNodeCombineXYZ", "Sun Horizontal", 1)  # (sx, sy, 0)
-    b.link(sun.outputs["X"], sun_flat.inputs["X"])
-    b.link(sun.outputs["Y"], sun_flat.inputs["Y"])
-    sz = b.math("Sun Elevation Floor", "MAXIMUM", sun.outputs["Z"], MIN_LIFT_SINE, col=1)
-    lift = b.math("Lift", "DIVIDE", 1.0, sz.outputs[0], col=1)  # horizontal metres per metre of height along the sun ray
-    evo = b.math("Shadow Evolution", "DIVIDE", clock, EVOLUTION_SECONDS, col=1)
-    base_m = layers[0].base_altitude_m if layers else 0.0
-    one_minus_total = None
-    for idx, layer in enumerate(layers):
-        size, stretch, warp, softness, opacity, _reach = KIND_SHAPE[layer.kind]
-        rise = b.math(f"Shadow Layer {idx} Rise", "MULTIPLY", lift.outputs[0], layer.base_altitude_m - base_m, col=1)  # rise_m
-        shift = b.vmath(f"Shadow Layer {idx} Shift", "SCALE", sun_flat.outputs[0], col=2, scale=rise.outputs[0])
-        to_x, to_y = _wind_to_vector(layer.wind_speed_ms, layer.wind_direction_deg)
-        wind = b.vmath(f"Shadow Layer {idx} Wind Offset", "SCALE", (to_x, to_y, 0.0), col=2, scale=clock)
-        pos = b.vmath(f"Shadow Layer {idx} Position", "ADD", geo.outputs["Position"], shift.outputs[0], col=2)
-        node = b.add("ShaderNodeGroup", f"Shadow Layer {idx}", 3)
-        node.node_tree = dens
-        node[OWNED_PROP] = True
-        node.inputs["Feature Size"].default_value = size
-        node.inputs["Stretch"].default_value = stretch
-        node.inputs["Warp"].default_value = warp
-        node.inputs["Softness"].default_value = softness
-        node.inputs["Coverage"].default_value = layer.coverage
-        node.inputs["Seed"].default_value = (layer.seed % 997) * 1.37
-        node.inputs["Wind Angle"].default_value = _wind_angle_rad(layer.wind_direction_deg)
-        node.inputs["Detail"].default_value = NOISE_DETAIL[quality]
-        b.link(pos.outputs[0], node.inputs["Position"])
-        b.link(wind.outputs[0], node.inputs["Wind Offset"])
-        b.link(evo.outputs[0], node.inputs["Evolution"])
-        alpha = b.math(f"Shadow Layer {idx} Alpha", "MULTIPLY", node.outputs["Density"], opacity, col=4, clamp=True)
-        clear = b.math(f"Shadow Layer {idx} Clear", "SUBTRACT", 1.0, alpha.outputs[0], col=5)
-        one_minus_total = clear if one_minus_total is None else b.math(
-            f"Shadow Layer {idx} Clear Product", "MULTIPLY", one_minus_total.outputs[0], clear.outputs[0], col=6
+    group = shadow_density_group()
+
+    def corner(slot: int, field: str) -> "bpy.types.Node":
+        return b.add("ShaderNodeAttribute", f"Shadow Layer {slot} {field}", 0, attribute_type="GEOMETRY", attribute_name=corner_attribute(slot, field))
+
+    clear_total = None
+    for slot in range(slots):
+        node = b.add("ShaderNodeGroup", f"Shadow Layer {slot}", 3)
+        node.node_tree = group
+        b.link(corner(slot, "coordinate").outputs["Vector"], node.inputs["Coordinate"])
+        b.link(corner(slot, "base").outputs["Vector"], node.inputs["Base"])
+        opacity = corner(slot, "opacity").outputs["Fac"]
+        alpha = b.math(f"Shadow Layer {slot} Alpha", "MULTIPLY", node.outputs["Density"], opacity, col=4)
+        clear = b.math(f"Shadow Layer {slot} Clear", "SUBTRACT", 1.0, alpha.outputs[0], col=5)
+        clear_total = clear if clear_total is None else b.math(
+            f"Shadow Layer {slot} Clear Product", "MULTIPLY", clear_total.outputs[0], clear.outputs[0], col=6
         )
     transparent = b.add("ShaderNodeBsdfTransparent", "Gap", 7)
     blocker = b.add("ShaderNodeBsdfDiffuse", "Cloud", 7)
     mix = b.add("ShaderNodeMixShader", "Shadow Mix", 8)
-    if one_minus_total is None:
-        mix.inputs["Fac"].default_value = 0.0
-    else:
-        total = b.math("Shadow Alpha", "SUBTRACT", 1.0, one_minus_total.outputs[0], col=7, clamp=True)
-        b.link(total.outputs[0], mix.inputs["Fac"])
+    total = b.math("Shadow Alpha", "SUBTRACT", 1.0, clear_total.outputs[0], col=7, clamp=True)
+    b.link(total.outputs[0], mix.inputs["Fac"])
     b.link(transparent.outputs[0], mix.inputs[1])
     b.link(blocker.outputs[0], mix.inputs[2])
     out = b.add("ShaderNodeOutputMaterial", "Output", 9, is_active_output=True)
@@ -105,33 +93,68 @@ def _build_material(layers: list[CloudLayer], quality: Quality, user_scene_name:
     return mat
 
 
+def _drop_materials(user_scene_name: str) -> None:
+    for mat in [m for m in bpy.data.materials if m.get(OWNED_PROP) and m.get(FOR_SCENE_PROP) == user_scene_name]:
+        bpy.data.materials.remove(mat)
+
+
 def build_shadow_plane(handle: SkyHandle, layers: tuple[CloudLayer, ...], quality: Quality = "standard") -> None:
-    """Give the handle's shadow plane its material and visibility: camera, reflection and diffuse rays pass through it, shadow rays do not."""
+    """Give the handle's shadow plane a fresh material and its visibility (camera, reflection and diffuse rays pass
+    through it, shadow rays do not), then set it for ``layers``."""
     plane = handle.shadow_plane
     if plane is None:
         return
-    casters = shadow_layers(layers)
-    mat = _build_material(casters, quality, handle.user_scene.name)
+    _drop_materials(handle.user_scene.name)
     plane.data.materials.clear()
-    plane.data.materials.append(mat)
-    plane["skyscape_layer_count"] = len(casters)
-    plane[BASE_ALTITUDE_PROP] = casters[0].base_altitude_m if casters else 0.0
+    plane.data.materials.append(_material(quality, max(len(shadow_layers(layers)), 1), handle.user_scene.name))
     plane.visible_camera = False
     plane.visible_glossy = False
     plane.visible_diffuse = False
     plane.visible_transmission = False
     plane.visible_volume_scatter = False
-    plane.visible_shadow = True
     scale = SHADOW_HALF_SIZE_M / 5000.0  # the stock mesh is 10 km square
     plane.scale = (scale, scale, 1.0)
     plane.hide_select = True
-    update_shadow_plane(handle, 0.0, (0.0, 0.0, 1.0))
+    set_shadow_layers(handle, layers, quality)
+    update_shadow_plane(handle, layers, quality, 0.0, (0.0, 0.0, 1.0))
 
 
-def update_shadow_plane(handle: SkyHandle, simulated_seconds: float, sun_direction: tuple[float, float, float]) -> None:
+def shadow_plane_is_current(handle: SkyHandle, quality: Quality) -> bool:
+    """True when the plane already has a material ``build_shadow_plane`` would make for ``quality``."""
+    plane = handle.shadow_plane
+    mat = plane.data.materials[0] if plane is not None and plane.data.materials else None
+    return mat is not None and bool(mat.get(OWNED_PROP)) and mat.get(QUALITY_PROP) == quality
+
+
+def set_shadow_layers(handle: SkyHandle, layers: tuple[CloudLayer, ...], quality: Quality) -> None:
+    """Point a built plane at a set of layers: the altitude it sits at, the material with as many slots as they need, and no
+    shadow at all (nothing for the shadow pass to draw) when none casts one. ``update_shadow_plane`` writes the layers themselves."""
+    plane = handle.shadow_plane
+    if plane is None:
+        return
+    base, count = shadow_base_m(layers), len(shadow_layers(layers))
+    if count:
+        mat = _material(quality, count, handle.user_scene.name)
+        if plane.data.materials[0] != mat:
+            plane.data.materials[0] = mat
+    if plane.get("skyscape_layer_count") != count:
+        plane["skyscape_layer_count"] = count
+    if plane.get(BASE_ALTITUDE_PROP) != (base or 0.0):
+        plane[BASE_ALTITUDE_PROP] = base or 0.0
+    if plane.visible_shadow != (count > 0):
+        plane.visible_shadow = count > 0
+
+
+def update_shadow_plane(
+    handle: SkyHandle,
+    layers: tuple[CloudLayer, ...],
+    quality: Quality,
+    simulated_seconds: float,
+    sun_direction: tuple[float, float, float],
+) -> None:
     """Per-frame: centre the plane under the camera, offset toward the sun by the height of the plane above the camera
-    (so shadows reach the ground the camera sees). Moves the object only: the material reads the clock and the sun from
-    the runtime values. ``simulated_seconds`` is unused (kept for the per-frame call shape)."""
+    (so shadows reach the ground the camera sees), and write the pattern of ``layers`` at the cloud clock
+    ``simulated_seconds`` on its corners."""
     plane = handle.shadow_plane
     if plane is None or not plane.data.materials:
         return
@@ -151,3 +174,12 @@ def update_shadow_plane(handle: SkyHandle, simulated_seconds: float, sun_directi
     plane.location.x = cx + ox
     plane.location.y = cy + oy
     plane.location.z = base
+    mesh, half = plane.data, 5000.0 * plane.scale.x
+    corners = np.empty(len(mesh.vertices) * 3, dtype=np.float32)
+    mesh.vertices.foreach_get("co", corners)
+    points = [(plane.location.x + x / 5000.0 * half, plane.location.y + y / 5000.0 * half) for x, y in corners.reshape(-1, 3)[:, :2].tolist()]
+    for slot, values in enumerate(shadow_values(layers, quality, simulated_seconds, sun_direction, points)):
+        _write_corners(mesh, slot, "coordinate", values["coordinate"])
+        _write_corners(mesh, slot, "base", [values["base"]] * len(points))
+        _write_corners(mesh, slot, "opacity", [values["opacity"]] * len(points))
+    mesh.update()

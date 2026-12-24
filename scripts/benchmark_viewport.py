@@ -24,12 +24,12 @@ import bpy
 import gpu
 
 from skyscape.astro.coords import horizontal_to_direction as hd
-from skyscape.sky.cloud_nodes import build_clouds, clouds_runtime
+from skyscape.sky.cloud_nodes import build_clouds, clouds_runtime, layers_runtime
 from skyscape.sky.cloudmodel import build_sky_state
 from skyscape.sky.runtime import write_runtime
 from skyscape.sky.scene_setup import create_sky
 from skyscape.sky.shadow_plane import build_shadow_plane, update_shadow_plane
-from skyscape.sky.world_nodes import atmosphere_params, build_world, world_runtime
+from skyscape.sky.world_nodes import atmosphere_params, build_world, sky_tree, world_runtime
 
 IDENTITY = ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0))
 args = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else []
@@ -56,6 +56,15 @@ def gpu_name() -> str:
 def percentile(values: list[float], pct: float) -> float:
     ordered = sorted(values)
     return ordered[min(len(ordered) - 1, round(pct / 100.0 * (len(ordered) - 1)))]
+
+
+def move_clouds(handle, state, tier: str, clock_s: float, sun_dir, shadow: bool = True) -> None:
+    """One cloud step: the values the sky reads, the shadow plane's pattern, and the scene tag. Without the tag Blender does not
+    notice the custom properties and the redraw shows (and times) the old sky."""
+    write_runtime(handle.user_scene, layers_runtime(state.layers, tier, clock_s, sun_dir) | clouds_runtime(clock_s, sun_dir))
+    if shadow:
+        update_shadow_plane(handle, state.layers, tier, clock_s, sun_dir)
+    handle.user_scene.update_tag()
 
 
 def redraw() -> None:
@@ -120,7 +129,7 @@ def breakdown() -> None:
             handle = create_sky(bpy.context, "current_scene")
             build_world(handle.world, state, tier)
             if "clouds" in parts:
-                build_clouds(handle.world, state.layers, tier)
+                build_clouds(sky_tree(handle.world), tier)
             if "shadow" in parts:
                 build_shadow_plane(handle, state.layers, tier)
             write_runtime(handle.user_scene, world_runtime(hd(235.0, 40.0), (0.0, 0.0, -1.0), IDENTITY, {}, atmosphere_params(state, tier, 0.0)))
@@ -131,18 +140,16 @@ def breakdown() -> None:
                 orbit(n)
             elif mode == "sun":
                 write_runtime(handle.user_scene, world_runtime(sun_dir, (0.0, 0.0, -1.0), IDENTITY, {}, atmosphere_params(state, tier, 0.0)))
+                handle.user_scene.update_tag()  # or the redraw times the old sky
             elif mode == "sunlamp":  # the Sun lamp turns: every shadow map is drawn again, the shadow plane included
                 from mathutils import Vector
 
                 handle.sun.rotation_mode = "QUATERNION"
                 handle.sun.rotation_quaternion = Vector(sun_dir).to_track_quat("Z", "Y")
             elif mode == "cloud":
-                write_runtime(handle.user_scene, clouds_runtime(5.0 * n, hd(235.0, 40.0)))
-                if "shadow" in parts:
-                    update_shadow_plane(handle, 5.0 * n, hd(235.0, 40.0))
+                move_clouds(handle, state, tier, 5.0 * n, hd(235.0, 40.0), "shadow" in parts)
             elif mode == "shadow":  # the clock moves the shadow material; without cloud layers nothing else reads it
-                write_runtime(handle.user_scene, clouds_runtime(5.0 * n, hd(235.0, 40.0)))
-                update_shadow_plane(handle, 5.0 * n, hd(235.0, 40.0))
+                move_clouds(handle, state, tier, 5.0 * n, hd(235.0, 40.0))
 
         ms = statistics.median(_time_steps(step))
         print(f"ROW {label:13s} {tier:8s} {mode:7s} median {ms:8.1f} ms ({1000.0 / ms:5.1f} fps)")
@@ -165,7 +172,7 @@ def run(tier: str) -> list[float]:
     """``tier`` is draft, standard, high (optionally ``-world`` or ``-clouds`` for a partial sky), or ``none``
     (no SkyScape sky: the scene's own cost, for comparison)."""
     if tier == "none":
-        return _time_frames(None, None)
+        return _time_frames(None, None, None, tier)
     if tier.startswith("timelapse-"):
         return run_timelapse(tier.partition("-")[2])
     tier, _, part = tier.partition("-")  # "draft-world" builds only the world, "draft-clouds" world + clouds
@@ -173,15 +180,15 @@ def run(tier: str) -> list[float]:
     state = build_sky_state(0.5, 5)
     build_world(handle.world, state, tier)
     if part != "world":
-        build_clouds(handle.world, state.layers, tier)
+        build_clouds(sky_tree(handle.world), tier)
     if part == "":
         build_shadow_plane(handle, state.layers, tier)
     sun_dir = hd(235.0, 40.0)
     write_runtime(handle.user_scene, world_runtime(sun_dir, (0.0, 0.0, -1.0), IDENTITY, {}, atmosphere_params(state, tier, 0.0)))
-    return _time_frames(handle, sun_dir)
+    return _time_frames(handle, sun_dir, state, tier)
 
 
-def _time_frames(handle, sun_dir) -> list[float]:
+def _time_frames(handle, sun_dir, state, tier) -> list[float]:
     sc = bpy.context.scene
     sc.render.engine = "BLENDER_EEVEE"
     sc.render.resolution_x, sc.render.resolution_y, sc.render.resolution_percentage = 1920, 1080, 100
@@ -191,8 +198,7 @@ def _time_frames(handle, sun_dir) -> list[float]:
     for n in range(FRAMES + 3):
         t0 = time.perf_counter()
         if handle is not None:
-            write_runtime(handle.user_scene, clouds_runtime(5.0 * n, sun_dir))  # clouds and shadow read the clock
-            update_shadow_plane(handle, 5.0 * n, sun_dir)
+            move_clouds(handle, state, tier, 5.0 * n, sun_dir)
         redraw()
         if n >= 3:  # the first frames compile shaders
             times.append((time.perf_counter() - t0) * 1000.0)
@@ -204,7 +210,7 @@ def table_build_times() -> None:
     model's per-atmosphere caches are filled too), then ``table_image`` (a warm build plus the copy into the image).
     Printed in seconds; a structure change (haze, altitude, quality) waits for this."""
     from skyscape.sky import skytable
-    from skyscape.sky.world_nodes import table_image
+    from skyscape.sky.table_image import table_image
 
     state = build_sky_state(0.5, 5)
     for tier in ("draft", "standard"):

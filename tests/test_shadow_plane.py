@@ -15,12 +15,19 @@ bpy = pytest.importorskip("bpy")
 
 from mathutils import Vector  # isort: skip
 from skyscape.sky.scene_setup import create_sky, remove_sky  # isort: skip
-from skyscape.sky.cloud_nodes import clouds_runtime  # isort: skip
-from skyscape.sky.runtime import write_runtime  # isort: skip
-from skyscape.sky.shadow_plane import build_shadow_plane, update_shadow_plane  # isort: skip
+from skyscape.sky.shadow_plane import set_shadow_layers, update_shadow_plane  # isort: skip
+from skyscape.sky import shadow_plane  # isort: skip
 from skyscape.sky.sun_light import SunOverrides, apply_sun_light  # isort: skip
 
 pytestmark = pytest.mark.blender
+
+
+_layers: dict[str, tuple] = {}  # user scene name -> (layers, quality) of its plane, for ``_advance``
+
+
+def build_shadow_plane(handle, layers, quality):
+    shadow_plane.build_shadow_plane(handle, layers, quality)
+    _layers[handle.user_scene.name] = (layers, quality)
 
 
 class FakeContext:
@@ -87,9 +94,8 @@ def rig():
 
 
 def _advance(handle, seconds, sun_direction):
-    """The per-frame path for the shadow: runtime values on the user scene, then the plane's location."""
-    write_runtime(handle.user_scene, {"sun_direction": sun_direction} | clouds_runtime(seconds, sun_direction))
-    update_shadow_plane(handle, seconds, sun_direction)
+    """The per-frame path for the shadow: the plane's location and the pattern on its corners."""
+    update_shadow_plane(handle, *_layers[handle.user_scene.name], seconds, sun_direction)
 
 
 def _render(scene):
@@ -117,6 +123,8 @@ def _contrast(img):
 
 def test_plane_is_invisible_to_camera_but_casts_shadow(rig):
     scene, handle, cam = rig
+    cam.data.angle = math.radians(120.0)  # from high up several 1.1 km cloud features fit in the view
+    cam.location = (0.0, 0.0, 1000.0)
     d = _light(handle)
     layers = (_layer(),)
     build_shadow_plane(handle, layers, "draft")
@@ -155,12 +163,14 @@ def _shift(a, b):
 
 
 def test_shadow_moves_with_the_wind_clock(rig):
-    scene, handle, _cam = rig
+    scene, handle, cam = rig
+    cam.data.angle = math.radians(120.0)  # cloud features are 1.1 km: from high up several fit in the view
+    cam.location = (0.0, 0.0, 1000.0)
     d = _light(handle, el=89.0)  # nearly overhead: the shadow lies straight below its cloud
     build_shadow_plane(handle, (_layer(wind=20.0, from_deg=270.0, coverage=0.5),), "draft")
     _advance(handle, 0.0, d)
     a = _render(scene)
-    _advance(handle, 10.0, d)  # 200 m east of where it was; the view is about 56 m wide
+    _advance(handle, 10.0, d)  # 200 m east of where it was
     again = _render(scene)
     _advance(handle, 0.0, d)
     back = _render(scene)
@@ -233,7 +243,7 @@ def test_two_scenes_keep_their_own_shadow_materials():
 
     from skyscape.sky.cloudmodel import CloudLayer
     from skyscape.sky.scene_setup import create_sky, remove_sky
-    from skyscape.sky.shadow_plane import build_shadow_plane, update_shadow_plane
+    from skyscape.sky.shadow_plane import update_shadow_plane
 
     layers = (CloudLayer("cumulus", 1500.0, 600.0, 0.5, 10.0, 270.0, 3),)
     scene_a = bpy.data.scenes.new("Shadow A")
@@ -243,7 +253,7 @@ def test_two_scenes_keep_their_own_shadow_materials():
         handle_a, handle_b = create_sky(ctx_a), create_sky(ctx_b)
         build_shadow_plane(handle_a, layers, "draft")
         build_shadow_plane(handle_b, layers, "draft")
-        update_shadow_plane(handle_a, 10.0, (0.0, 0.6, 0.8))  # raised AttributeError before the fix
+        update_shadow_plane(handle_a, layers, "draft", 10.0, (0.0, 0.6, 0.8))  # raised AttributeError before the fix
         assert handle_a.shadow_plane.data.materials[0] != handle_b.shadow_plane.data.materials[0]
     finally:
         remove_sky(ctx_a)
@@ -293,15 +303,34 @@ def test_shadow_still_lines_up_with_clouds_at_low_sun(rig):
     assert diff < 0.1 * spread
 
 
-def test_shadow_layers_read_clock_and_sun_from_the_scene(rig):
-    """The material reads the runtime clock and sun: wind = (to_x, to_y, 0) x clock, the shift scales by rise_m, a build-time constant."""
+def test_the_shadow_material_reads_only_the_layers_that_cast(rig):
+    """Every layer in the material costs shadow-pass time whether it casts or not, so there is one material per number of
+    layers, kept for when the weather comes back to it. They read the plane's own corners: a View Layer attribute costs a table search
+    per shadow-map texel (turning the lamp: 203 ms a redraw with them, 135 without)."""
     _scene, handle, _cam = rig
-    build_shadow_plane(handle, (_layer(altitude=1500.0, wind=10.0, from_deg=270.0), _layer(altitude=2700.0)), "draft")
-    tree = handle.shadow_plane.data.materials[0].node_tree
-    attrs = sorted(n.attribute_name for n in tree.nodes if n.bl_idname == "ShaderNodeAttribute")
-    assert attrs == ["skyscape_rt_cloud_clock_s", "skyscape_rt_sun_direction"]
-    wind = tree.nodes["SkyScape Shadow Layer 0"].inputs["Wind Offset"].links[0].from_node
-    assert tuple(wind.inputs[0].default_value) == pytest.approx((10.0, 0.0, 0.0), abs=1e-5)
-    assert wind.inputs["Scale"].links[0].from_node.attribute_name == "skyscape_rt_cloud_clock_s"
-    rises = [tree.nodes[f"SkyScape Shadow Layer {i} Rise"].inputs[1].default_value for i in (0, 1)]
-    assert rises == pytest.approx([0.0, 1200.0])
+    low, high, cirrus = _layer(altitude=1500.0), _layer(altitude=2700.0), _layer("cirrus", altitude=9000.0)
+
+    def attributes():
+        tree = handle.shadow_plane.data.materials[0].node_tree
+        return {(n.attribute_type, n.attribute_name) for n in tree.nodes if n.bl_idname == "ShaderNodeAttribute"}
+
+    fields = ("coordinate", "base", "opacity")
+    one, two = ({("GEOMETRY", shadow_plane.corner_attribute(i, f)) for i in range(n) for f in fields} for n in (1, 2))
+    build_shadow_plane(handle, (low, cirrus), "draft")
+    first = handle.shadow_plane.data.materials[0]
+    assert attributes() == one
+    set_shadow_layers(handle, (low, high, cirrus), "draft")
+    assert attributes() == two and handle.shadow_plane.data.materials[0] != first
+    set_shadow_layers(handle, (low, cirrus), "draft")
+    assert handle.shadow_plane.data.materials[0] == first
+
+
+def test_a_sky_without_shadow_layers_draws_no_shadow_plane(rig):
+    """The shadow pass shades every shadow-map texel the plane covers: nothing to cast, nothing to draw."""
+    _scene, handle, _cam = rig
+    build_shadow_plane(handle, (_layer(altitude=1500.0),), "draft")
+    assert handle.shadow_plane.visible_shadow
+    set_shadow_layers(handle, (_layer("cirrus", altitude=9000.0),), "draft")
+    assert not handle.shadow_plane.visible_shadow
+    set_shadow_layers(handle, (_layer(altitude=1500.0),), "draft")
+    assert handle.shadow_plane.visible_shadow

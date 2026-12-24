@@ -18,7 +18,9 @@ from mathutils import Vector  # isort: skip
 from skyscape.sky import night_nodes, world_nodes  # isort: skip
 from skyscape.sky.runtime import write_runtime  # isort: skip
 from skyscape.sky.skymodel import SUN_SIZE_RAD  # isort: skip
-from skyscape.sky.world_nodes import atmosphere_params, build_world, forget_tables, world_runtime  # isort: skip
+from skyscape.sky.world_nodes import atmosphere_params, build_world, sky_tree, world_runtime  # isort: skip
+from skyscape.sky import table_image as tables  # isort: skip
+from skyscape.sky.table_image import forget_tables  # isort: skip
 
 pytestmark = pytest.mark.blender
 
@@ -51,7 +53,7 @@ def _time(sun_el=40.0, moon=None, planets=None, rotation=IDENTITY):
 
 
 def _node(world, name):
-    return world.node_tree.nodes[owned_name(name)]
+    return sky_tree(world).nodes[owned_name(name)]
 
 
 def _snapshot(tree, seen=None):
@@ -80,11 +82,13 @@ def _snapshot(tree, seen=None):
 def test_world_has_expected_tagged_nodes(world):
     world[OWNED_PROP] = True  # a world SkyScape made: Blender's default nodes go too
     build_world(world, STATE, "standard")
-    nodes = world.node_tree.nodes
-    for name in ("Sky Colour", "Night Mix", "Stars", "Milky Way", "RT moon_direction", "RT sun_direction", "RT night_factor", "Output"):
+    # node pickers (the Sun Position add-on's "Sky Texture" field) list every node of the World: keep it to these three
+    assert sorted(n.name for n in world.node_tree.nodes) == [owned_name(n) for n in ("Background", "Output", "Sky")]
+    assert world.node_tree.nodes[owned_name("Output")].is_active_output
+    nodes = sky_tree(world).nodes
+    for name in ("Sky Colour", "Night Mix", "Stars", "Milky Way", "RT moon_direction", "RT sun_direction", "RT night_factor", "Outputs"):
         assert owned_name(name) in nodes, name
-    assert all(n.get(OWNED_PROP) for n in nodes)
-    assert _node(world, "Output").is_active_output
+    assert all(n.get(OWNED_PROP) for t in (world.node_tree, sky_tree(world)) for n in t.nodes)
     assert "Colour" in _node(world, "Sky Colour").outputs
 
 
@@ -135,7 +139,7 @@ def test_sun_sits_in_the_requested_direction(world):
 def test_world_has_no_sky_texture_node_and_one_table_image(world):
     """The atmosphere is a precomputed table read by image lookups: no Nishita node recomputing on every world update."""
     build_world(world, STATE, "standard")
-    trees = [world.node_tree, _node(world, "Sky Colour").node_tree]
+    trees = [sky_tree(world), _node(world, "Sky Colour").node_tree]
     assert not [n for t in trees for n in t.nodes if n.bl_idname == "ShaderNodeTexSky"]
     images = {n.image for n in trees[1].nodes if n.bl_idname == "ShaderNodeTexImage"}
     assert len(images) == 1
@@ -169,25 +173,100 @@ def test_unused_table_images_are_removed_on_rebuild_and_others_kept():
         bpy.data.images.remove(mine)
 
 
-def test_table_image_is_refilled_when_its_pixels_are_lost(monkeypatch):
+@pytest.fixture
+def fresh_tables():
+    """No table image before or after, whatever other tests left."""
+
+    def drop():
+        for image in [i for i in bpy.data.images if i.get(tables.TABLE_KEY_PROP) and not i.users]:
+            tables.forget_table(image)
+            bpy.data.images.remove(image)
+
+    drop()
+    yield
+    drop()
+
+
+def _filled_with(monkeypatch):
+    """Records the tiles each fill computes."""
+    fills = []
+    real = tables.fill_tiles
+    monkeypatch.setattr(tables, "fill_tiles", lambda p, t, todo: fills.append(list(todo)) or real(p, t, todo))
+    return fills
+
+
+def test_table_image_is_refilled_when_its_pixels_are_lost(monkeypatch, fresh_tables):
     """Review finding: the fill record keyed on ``as_pointer()`` alone returned a blank image that reused the address
     of the filled one. Blank the pixels in place (same pointer, as after a reload into the freed slot): the next call
     refills; an intact image is not rebuilt."""
-    from skyscape.sky import world_nodes
-
     params = atmosphere_params(STATE, "draft", 0.0)
-    image = world_nodes.table_image(params)
+    image = tables.table_image(params)
     stored = image["skyscape_table_probe"]
-    assert stored != 0.0 and image.pixels[world_nodes._PROBE_INDEX] == pytest.approx(stored)
-    builds = []
-    real = world_nodes.build_table
-    monkeypatch.setattr(world_nodes, "build_table", lambda p: builds.append(p) or real(p))
-    assert world_nodes.table_image(params) == image and builds == []  # intact: reused
+    assert stored != 0.0 and image.pixels[image[tables.PROBE_INDEX_PROP]] == pytest.approx(stored)
+    fills = _filled_with(monkeypatch)
+    assert tables.table_image(params) == image and fills == []  # intact: reused
     image.pixels.foreach_set(np.zeros(len(image.pixels), dtype=np.float32))
     pointer = image.as_pointer()
-    again = world_nodes.table_image(params)
-    assert again.as_pointer() == pointer and len(builds) == 1
-    assert again.pixels[world_nodes._PROBE_INDEX] == pytest.approx(stored)
+    again = tables.table_image(params)
+    assert again.as_pointer() == pointer and len(fills) == 1
+    assert again.pixels[again[tables.PROBE_INDEX_PROP]] == pytest.approx(stored)
+
+
+def test_table_tiles_are_computed_on_demand_and_match_the_whole_table(monkeypatch, fresh_tables):
+    """A new atmosphere computes the two tiles the sun needs, a sun that moves on the ones it needs then,
+    and ``complete_tables`` the rest. However it was filled, the image ends up with ``build_table``'s values."""
+    from skyscape.sky.skytable import build_table, tiles_for
+
+    params = atmosphere_params(STATE, "draft", 0.0)
+    fills = _filled_with(monkeypatch)
+    noon, evening = math.radians(50.0), math.radians(2.0)
+    image = tables.table_image(params, noon)
+    assert fills == [sorted(tiles_for(noon))]
+    assert not tables.ensure_tiles(image, noon) and len(fills) == 1
+    assert tables.ensure_tiles(image, evening)
+    assert fills[1] == sorted(tiles_for(evening))
+    assert not np.array_equal(_pixels(image), build_table(params))
+    tables.complete_tables()
+    assert sorted(i for f in fills for i in f) == list(range(64))  # every tile once
+    assert np.array_equal(_pixels(image), build_table(params))
+
+
+def test_background_fill_completes_the_table_and_drops_a_stale_one(monkeypatch, fresh_tables):
+    """The timer's work, driven by hand (timers do not run in background Blender): a rested table is filled in a thread; an
+    atmosphere that changes meanwhile throws the old tiles away."""
+    from skyscape.sky.skytable import build_table
+
+    monkeypatch.setattr(tables, "REST_S", 0.0)
+    first, second = (atmosphere_params(replace(STATE, visibility_km=v), "draft", 0.0) for v in (15.0, 45.0))
+    image = tables.table_image(first, 0.5)
+    assert tables._background_fill() is not None  # starts the worker
+    stale = tables._fills[image.session_uid]
+    assert tables.table_image(second, 0.5, reuse=image) == image
+    assert stale.cancelled
+    for _ in range(600):
+        if tables._background_fill() is None:
+            break
+        worker = tables._fills[image.session_uid].worker
+        if worker is not None:
+            worker.join()
+    assert np.array_equal(_pixels(image), build_table(second))
+    assert tables._fills[image.session_uid].table is None  # the 32 MB copy is freed
+
+
+def test_changing_the_atmosphere_of_a_world_that_shares_its_table_leaves_the_other_alone():
+    a, b = bpy.data.worlds.new("share a"), bpy.data.worlds.new("share b")
+    try:
+        build_world(a, STATE, "draft")
+        build_world(b, STATE, "draft")
+        shared = world_nodes.world_table(a)
+        assert world_nodes.world_table(b) == shared
+        assert world_nodes.set_atmosphere(a, atmosphere_params(replace(STATE, visibility_km=60.0), "draft", 0.0))
+        assert world_nodes.world_table(b) == shared and world_nodes.world_table(a) != shared
+        assert world_nodes.set_atmosphere(a, atmosphere_params(STATE, "draft", 0.0))  # back: they share again
+        assert world_nodes.world_table(a) == shared
+    finally:
+        bpy.data.worlds.remove(a)
+        bpy.data.worlds.remove(b)
 
 
 def test_eevee_zenith_has_no_dark_spot(world):
@@ -311,6 +390,7 @@ def _remove_scene(scene):
 
 def _render_pixels(scene, width, height):
     """Render ``scene`` to a float EXR; (height, width, 4), row 0 at the bottom."""
+    scene.world.cycles.sampling_method, scene.world.cycles.sample_map_resolution = "MANUAL", 256  # automatic: 20 s a render
     scene.render.resolution_percentage = 100
     scene.render.image_settings.file_format = "OPEN_EXR"
     scene.render.image_settings.color_mode = "RGBA"
@@ -373,6 +453,7 @@ def test_milky_way_map_has_its_core_where_the_galactic_centre_is(world):
 
 
 def _render_mean(scene, size=32):
+    scene.world.cycles.sampling_method, scene.world.cycles.sample_map_resolution = "MANUAL", 256  # automatic: 20 s a render
     scene.render.resolution_x = scene.render.resolution_y = size
     scene.render.resolution_percentage = 100
     scene.render.image_settings.file_format = "OPEN_EXR"
@@ -536,10 +617,23 @@ def test_quality_sets_the_world_light_probe_resolution(quality, resolution):
         bpy.data.worlds.remove(w)
 
 
-def test_a_world_we_do_not_own_keeps_its_probe_resolution(world):
+def test_cycles_light_sampling_map_is_fixed_and_small():
+    """Automatic takes the star map's 4096 px and costs Cycles 24 s before every frame (measured; 0.9 s at 512)."""
+    w = bpy.data.worlds.new("SkyScape Sampling Test")
+    w[OWNED_PROP] = True
+    try:
+        build_world(w, STATE, "draft")
+        assert (w.cycles.sampling_method, w.cycles.sample_map_resolution) == ("MANUAL", world_nodes.LIGHT_SAMPLE_MAP_PX)
+    finally:
+        bpy.data.worlds.remove(w)
+
+
+def test_a_world_we_do_not_own_keeps_its_render_settings(world):
     world.probe_resolution = "2048"
+    world.cycles.sampling_method = "AUTOMATIC"
     build_world(world, build_sky_state(0.5, 5), "draft")
     assert world.probe_resolution == "2048"
+    assert world.cycles.sampling_method == "AUTOMATIC"
 
 
 def test_star_maps_of_different_qualities_coexist():

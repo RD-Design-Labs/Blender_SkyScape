@@ -368,3 +368,33 @@ stores logs decodes to `exp(0) = 1`, a plausible white sky. Give the image `alph
 lookup by one tap's alpha: lost reads black, filled renders bit-identically (Cycles and EEVEE, max difference 0.0). (4) Saving the
 file does not clear a generated image's dirty flag (see `[color] [ocio]`). (5) A camera at the origin of a factory-startup scene
 sits inside the default cube: a black render (a 1.3 KB EXR). Delete the default objects in scratch render scripts.
+
+## [performance] [shadow] [gpu] Procedural noise on a shadow-casting plane can hang the GPU driver (2026-12-23)
+Met in the performance pass. The 64 km cloud-shadow plane computed noise in its material. EEVEE runs a transparent caster's shader for
+every shadow-map texel it covers, in one GPU job; on the integrated Radeon (Vulkan) that job outlived the Windows driver time-out:
+"AMD driver timeout", 3 runs of 3. One texture read per casting layer has not hung since. Measured on the way: (1) View Layer Attribute
+nodes in a shadow shader cost as much as the texture reads (203 against 135 ms); values stored as mesh attributes on the plane's
+corners do not. (2) Everything equal for the whole layer belongs on the CPU. (3) Driver resets are in the Windows event log
+(LiveKernelEvent); test GPU changes with one short run at a time.
+
+## [performance] [eevee] Tagging the scene redraws the shadow maps, whatever changed (2026-12-23)
+Changing any scene property, even one nothing reads, makes EEVEE sync again and redraw the sun's shadow maps. In a low wide view over
+open ground that costs about 330 ms per step on the laptop with the shadow plane and about 160 ms with it hidden. In an ordinary scene
+view a timelapse frame is about 100 ms. The first two redraws after a change can return early: discard them when timing.
+
+## [performance] [test] Custom property writes tag nothing: a benchmark can time the old sky (2026-12-23)
+`scene["key"] = value` from Python does not tag the scene, so a redraw shows the old values. Call `scene.update_tag()` (the add-on's
+operators, property updates and frame changes already cause it). `scripts/benchmark_viewport.py` had this fault in its direct modes.
+
+## [test] [render] A render runs the frame handler, which resets what a test just wrote (2026-12-23)
+`bpy.ops.render.render` fires `frame_change_post`, so the add-on moves the sky to the scene's own time before the pixels are drawn.
+A test that wants another cloud clock must change its source (`driver.manual_simulated_seconds`), not call an update first. Symptom:
+two renders with different values differ by exactly 0.0.
+
+## [cycles] [performance] Cycles' automatic world light map follows the biggest image in the world (2026-12-23)
+With sampling on AUTO, Cycles sized its importance map from the sky table and spent most of a small frame building it: 23.8 s a frame
+against 0.9 s with MANUAL 512. Set only on worlds SkyScape owns.
+
+## [ui] [sun-position] The Sun Position add-on's "Sky Texture" list shows every world node (2026-12-23)
+The long list of SkyScape entries there was not textures but the nodes of the World's top level (143). They now sit in one group, so
+the list has 3.

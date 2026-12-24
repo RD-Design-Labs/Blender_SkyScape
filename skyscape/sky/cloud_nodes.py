@@ -1,23 +1,23 @@
-"""Procedural cloud layers for the World shader. Needs bpy.
+"""Cloud layers for the World shader. Needs bpy.
 
 Each layer is a flat sheet at a cloud-base altitude; a view ray meets it at ``P = direction * altitude / direction.z``.
-The sheet's density is a domain-warped, 4D (time-evolving) noise field thresholded by coverage. Lit form comes from
-sampling the same field a few steps toward the sun (cheap self-shadow), plus a silver edge where thin cloud sits
-toward the sun and a darker base where it is thick. Layers composite from the highest down, over the sky, stars and moon
-(so thick cloud hides the moon), by ``alpha``.
+The sheet's density is a domain-warped, time-evolving noise field thresholded by coverage, read from the precomputed
+``cloudnoise`` texture (no noise is evaluated in the shader). Lit form comes from sampling the same field a few steps
+toward the sun (cheap self-shadow), plus a silver edge where thin cloud sits toward the sun and a darker base where it is
+thick. Layers composite from the highest down, over the sky, stars and moon (so thick cloud hides the moon), by ``alpha``.
 
-Node groups (all tagged ``skyscape_owned``):
+Node groups (all tagged ``skyscape_owned``), one set per quality tier, shared by every world and shadow material:
 
-* ``SkyScape Cloud Density``: Position, Evolution, Wind Offset, Seed, Coverage, Feature Size, Stretch, Wind Angle, Warp,
-  Detail, Softness -> Density. One datablock shared by every layer and by the shadow plane of Task 17.
-* ``SkyScape Cloud Layer <kind>``: one per cloud kind. Kind-specific shaping is baked in; altitude, thickness, coverage,
-  wind, seed, sun and sample count are inputs. Six toward-sun samples always exist; ``Sun Samples`` (1, 3 or 6 by quality)
-  weights them, so a tier changes values, never topology.
+* ``SkyScape Cloud Density <quality>``: a noise coordinate and the layer's values -> Density. ``... Soft`` leaves out the fine
+  octaves, for the samples toward the sun, where they cannot be seen.
+* ``SkyScape Cloud Shadow Density``: the same field without the fine octaves in a single texture read, for the shadow plane.
+* ``SkyScape Cloud Layer <quality>``: one layer, with exactly the tier's number of samples toward the sun: the GPU
+  evaluates every node it is given, so a sample that a tier does not use is not built.
 
-Per-frame values come from the user's scene, never from node writes (see ``runtime``): each layer's wind offset is its
-build-time wind vector (metres per second toward which the pattern moves) times ``cloud_clock_s``, evolution is
-``cloud_clock_s / EVOLUTION_SECONDS``, the sun is ``sun_direction`` and the sunlit colour ``cloud_sun_rgb``.
-``clouds_runtime`` computes those two cloud values for a moment.
+The world always has ``MAX_LAYERS`` layer slots, whatever the weather. A slot takes everything about its layer (kind,
+height, coverage, wind, pattern) from the user's scene (``layers_runtime``; see ``runtime``), as it does the moment
+(``clouds_runtime``), so neither the weather sliders nor time edit a node or regenerate a shader. An unused slot has
+coverage 0.
 
 Units: metres, seconds, radians at the node boundary (wind direction in the layer data is degrees FROM, clockwise from north).
 """
@@ -26,25 +26,35 @@ import math
 from collections.abc import Sequence
 
 import bpy
+import numpy as np
 
 from ..constants import OWNED_PROP, Quality, owned_name
-from .cloudmodel import CloudLayer
+from . import cloudnoise
+from .cloudmodel import MAX_LAYERS, CloudLayer
 from .lighting import sun_light
 from .nodebuilder import NodeBuilder
-from .runtime import FIELDS, attribute_name, runtime_socket
+from .runtime import FIELDS, LAYER_FIELDS, attribute_name, runtime_socket
 
 Vec3 = tuple[float, float, float]
 
-MAX_SUN_SAMPLES = 6
 SUN_SAMPLES: dict[str, int] = {"draft": 1, "standard": 3, "high": 6}
-NOISE_DETAIL: dict[str, float] = {"draft": 3.0, "standard": 5.0, "high": 7.0}
+NOISE_OCTAVES: dict[str, int] = {"draft": 4, "standard": 6, "high": 8}  # the octave count whose contrast each tier keeps
+FINE_DETAIL: dict[str, bool] = {"draft": False, "standard": True, "high": True}
 SUN_GAIN = 5.0  # sunlit cloud radiance added to the shaded colour, in the Nishita node's scale (zenith sky about 2 per channel)
-EVOLUTION_SECONDS = 5400.0  # noise W advances by 1 over this much simulated time
+EVOLUTION_SECONDS = 5400.0  # the pattern has become an unrelated one after this much simulated time
+DRIFT_FOLD = cloudnoise.PERIOD  # noise units after which every read repeats
+MIN_LIFT_SINE = 0.1  # shadow geometry treats the sun as at least this high (sine of elevation)
+FINE_EVOLUTION = 3.0  # small features evolve this much faster
+NOISE_IMAGE = owned_name("Cloud Noise")
+SHADOW_NOISE_IMAGE = owned_name("Cloud Shadow Noise")
 DENSITY_GROUP = owned_name("Cloud Density")
+SHADOW_DENSITY_GROUP = owned_name("Cloud Shadow Density")
+LAYER_GROUP = owned_name("Cloud Layer")
 CLOUD_PREFIX = owned_name("Cloud ")
 CLOUD_KINDS: tuple[str, ...] = (
     "cirrus", "cirrostratus", "cirrocumulus", "altocumulus", "altostratus", "stratocumulus", "stratus", "cumulus"
 )
+NO_SHADOW_KINDS = ("cirrus", "cirrostratus", "cirrocumulus")  # thin high cloud: the Sun strength already carries its dimming
 
 # kind: (feature size m, streak stretch, warp, softness, opacity, sun-reach fraction of thickness)
 KIND_SHAPE: dict[str, tuple[float, float, float, float, float, float]] = {
@@ -70,100 +80,158 @@ def _new_group(name: str, inputs: Sequence[tuple[str, str, object]], outputs: Se
     return group
 
 
-def _tagged(group_node) -> None:
-    group_node[OWNED_PROP] = True
+_noise_filled: dict[int, int] = {}  # session_uid of the noise image -> as_pointer() when this session filled it
 
 
-def density_group() -> "bpy.types.ShaderNodeTree":
-    """The shared density field (see module docstring); built once, reused by every layer and the shadow plane."""
-    existing = bpy.data.node_groups.get(DENSITY_GROUP)
+def forget_noise() -> None:
+    """Forget the filled noise image (call after a file load: a generated image comes back blank)."""
+    _noise_filled.clear()
+
+
+def noise_is_filled(image: "bpy.types.Image") -> bool:
+    """True when the image still holds the noise: a filled generated image is dirty, one that came back blank is not."""
+    return bool(image.is_dirty) and image.session_uid in _noise_filled
+
+
+def noise_image(name: str = NOISE_IMAGE) -> "bpy.types.Image":
+    """The tileable cloud noise (``NOISE_IMAGE``: ``cloudnoise.build_noise``; ``SHADOW_NOISE_IMAGE``: ``build_shadow_noise``)
+    as an owned float image, filled once per session."""
+    size = cloudnoise.SIZE
+    image = bpy.data.images.get(name)
+    if image is not None and image.get(OWNED_PROP) and tuple(image.size) == (size, size):
+        if noise_is_filled(image):
+            return image
+    else:
+        image = bpy.data.images.new(name, size, size, alpha=True, float_buffer=True, is_data=True)
+        image[OWNED_PROP] = True
+    # before the pixels: changing these afterwards regenerates (blanks) the image
+    image.colorspace_settings.name = "Non-Color"
+    image.alpha_mode = "CHANNEL_PACKED"  # alpha is a fourth noise field, never opacity
+    image.generated_color = (0.0, 0.0, 0.0, 0.0)
+    if name == SHADOW_NOISE_IMAGE:
+        noise = np.empty(size * size * 4, dtype=np.float32)
+        noise_image().pixels.foreach_get(noise)
+        pixels = cloudnoise.build_shadow_noise(noise.reshape(size, size, 4))
+    else:
+        pixels = cloudnoise.build_noise()
+    image.pixels.foreach_set(pixels.ravel())
+    image.update()
+    _noise_filled[image.session_uid] = image.as_pointer()
+    return image
+
+
+def refill_noise() -> bool:
+    """Refill the noise images that lost their pixels (an undo can bring a generated image back blank). True if any had."""
+    blank = [
+        name for name in (NOISE_IMAGE, SHADOW_NOISE_IMAGE)
+        if (image := bpy.data.images.get(name)) is not None and image.get(OWNED_PROP) and not noise_is_filled(image)
+    ]
+    for name in blank:
+        noise_image(name)
+    return bool(blank)
+
+
+_V3 = "NodeSocketVector"
+def _label(field: str) -> str:
+    return field.capitalize()
+
+
+def _inputs(fields: Sequence[str]) -> list:
+    return [(_label(name), _V3, (0.0, 0.0, 0.0)) for name in fields]
+
+
+def _read(b: NodeBuilder, tag: str, image: "bpy.types.Image", uv, col: int):
+    """Outputs of an image read at ``uv`` (repeats)."""
+    tex = b.add("ShaderNodeTexImage", f"{tag} Noise", col, image=image, interpolation="Linear", extension="REPEAT")
+    b.link(uv, tex.inputs["Vector"])
+    return tex.outputs
+
+
+def _field(b: NodeBuilder, tag: str, image: "bpy.types.Image", uv, weights, col: int):
+    """R and G of the noise at ``uv`` times the first two ``weights``, plus the third."""
+    rgb = b.add("ShaderNodeSeparateColor", f"{tag} Channels", col + 1)
+    b.link(_read(b, tag, image, uv, col)["Color"], rgb.inputs[0])
+    rg1 = b.add("ShaderNodeCombineXYZ", f"{tag} Fields", col + 1)
+    b.link(rgb.outputs["Red"], rg1.inputs["X"])
+    b.link(rgb.outputs["Green"], rg1.inputs["Y"])
+    rg1.inputs["Z"].default_value = 1.0
+    return b.vmath(f"{tag} Density", "DOT_PRODUCT", rg1.outputs[0], weights, col=col + 2).outputs["Value"]
+
+
+def shadow_density_group() -> "bpy.types.ShaderNodeTree":
+    """The density field for the shadow plane: one read of the noise that is already warped. The shadow pass runs it for
+    every shadow-map texel the plane covers, so nothing that is the same for a whole layer may be computed here."""
+    image = noise_image(SHADOW_NOISE_IMAGE)
+    existing = bpy.data.node_groups.get(SHADOW_DENSITY_GROUP)
     if existing is not None and existing.get(OWNED_PROP):
         return existing
-    F, V = "NodeSocketFloat", "NodeSocketVector"
-    group = _new_group(
-        DENSITY_GROUP,
-        [
-            ("Position", V, (0.0, 0.0, 0.0)), ("Evolution", F, 0.0), ("Wind Offset", V, (0.0, 0.0, 0.0)), ("Seed", F, 0.0),
-            ("Coverage", F, 0.5), ("Feature Size", F, 1000.0), ("Stretch", F, 1.0), ("Wind Angle", F, 0.0),
-            ("Warp", F, 0.5), ("Detail", F, 4.0), ("Softness", F, 0.3),
-        ],
-        [("Density", F)],
-    )
+    group = _new_group(SHADOW_DENSITY_GROUP, [("Coordinate", _V3, (0.0, 0.0, 0.0)), *_inputs(("base",))], [("Density", "NodeSocketFloat")])
     b = NodeBuilder(group)
     gi = b.add("NodeGroupInput", "Inputs", 0)
-    go = b.add("NodeGroupOutput", "Outputs", 14)
-    i = gi.outputs
-
-    moved = b.vmath("Relative Position", "SUBTRACT", i["Position"], i["Wind Offset"], col=1)
-    neg_angle = b.math("Negative Angle", "MULTIPLY", i["Wind Angle"], -1.0, col=1)
-    rot = b.add("ShaderNodeVectorRotate", "Align With Wind", 2, rotation_type="Z_AXIS")
-    b.link(moved.outputs[0], rot.inputs["Vector"])
-    b.link(neg_angle.outputs[0], rot.inputs["Angle"])
-    sep = b.add("ShaderNodeSeparateXYZ", "Separate", 3)
-    b.link(rot.outputs["Vector"], sep.inputs[0])
-    along = b.math("Streak Size", "MULTIPLY", i["Feature Size"], i["Stretch"], col=3)
-    x_n = b.math("Scaled X", "DIVIDE", sep.outputs["X"], along.outputs[0], col=4)
-    y_n = b.math("Scaled Y", "DIVIDE", sep.outputs["Y"], i["Feature Size"], col=4)
-    seed_x = b.math("Seed X", "MULTIPLY", i["Seed"], 17.3, col=4)
-    seed_y = b.math("Seed Y", "MULTIPLY", i["Seed"], 7.1, col=4)
-    px = b.math("Shifted X", "ADD", x_n.outputs[0], seed_x.outputs[0], col=5)
-    py = b.math("Shifted Y", "ADD", y_n.outputs[0], seed_y.outputs[0], col=5)
-    p3 = b.add("ShaderNodeCombineXYZ", "Pattern Space", 6)
-    b.link(px.outputs[0], p3.inputs["X"])
-    b.link(py.outputs[0], p3.inputs["Y"])
-
-    warp_noise = b.add("ShaderNodeTexNoise", "Warp Noise", 7, noise_dimensions="3D")
-    warp_noise.inputs["Scale"].default_value = 0.6
-    warp_detail = b.math("Warp Detail", "MINIMUM", i["Detail"], 2.0, col=6)  # a switched-off sample (Detail 0) skips the extra octaves
-    b.link(warp_detail.outputs[0], warp_noise.inputs["Detail"])
-    b.link(p3.outputs[0], warp_noise.inputs["Vector"])
-    centred = b.vmath("Warp Centred", "SUBTRACT", warp_noise.outputs["Color"], (0.5, 0.5, 0.5), col=8)
-    warp_amt = b.math("Warp Amount", "MULTIPLY", i["Warp"], 2.0, col=8)
-    scaled = b.vmath("Warp Scaled", "SCALE", centred.outputs[0], col=9)
-    b.link(warp_amt.outputs[0], scaled.inputs["Scale"])
-    warped = b.vmath("Warped Position", "ADD", p3.outputs[0], scaled.outputs[0], col=10)
-
-    fbm = b.add("ShaderNodeTexNoise", "Cloud Noise", 11, noise_dimensions="4D", noise_type="FBM", normalize=True)
-    fbm.inputs["Scale"].default_value = 1.0
-    fbm.inputs["Roughness"].default_value = 0.55
-    b.link(warped.outputs[0], fbm.inputs["Vector"])
-    b.link(i["Evolution"], fbm.inputs["W"])
-    b.link(i["Detail"], fbm.inputs["Detail"])
-
-    # The noise is roughly 0.5 +- 0.1: stretch it to +-0.22, then threshold so that about ``Coverage`` of the sky is above
-    # it (a normal curve: slope -0.7 per unit of coverage around 0.5); fully covered near 1.
-    stretched = b.math("Contrast", "MULTIPLY_ADD", fbm.outputs["Fac"], 2.2, col=12)
-    stretched.inputs[2].default_value = -0.6
-    thr0 = b.math("Threshold Base", "MULTIPLY_ADD", i["Coverage"], -0.7, col=8)
-    thr0.inputs[2].default_value = 0.85
-    over = b.math("Overcast Ramp", "MULTIPLY_ADD", i["Coverage"], 6.0, col=8, clamp=True)
-    over.inputs[2].default_value = -4.8
-    drop = b.math("Overcast Drop", "MULTIPLY", over.outputs[0], 0.35, col=9)
-    thr = b.math("Threshold", "SUBTRACT", thr0.outputs[0], drop.outputs[0], col=10)
-    diff = b.math("Above Threshold", "SUBTRACT", stretched.outputs[0], thr.outputs[0], col=12)
-    soft = b.math("Softness Floor", "MAXIMUM", i["Softness"], 0.02, col=12)
-    ramp = b.math("Edge Ramp", "DIVIDE", diff.outputs[0], soft.outputs[0], col=13, clamp=True)
-    guard = b.math("Clear Guard", "MULTIPLY", i["Coverage"], 20.0, col=13, clamp=True)
-    out = b.math("Density", "MULTIPLY", ramp.outputs[0], guard.outputs[0], col=14, clamp=True)
+    go = b.add("NodeGroupOutput", "Outputs", 5)
+    total = _field(b, "Base", image, gi.outputs["Coordinate"], gi.outputs["Base"], 1)
+    out = b.math("Density", "MULTIPLY", total, 1.0, col=4, clamp=True)
     b.link(out.outputs[0], go.inputs["Density"])
     return group
 
 
-def layer_group(kind: str) -> "bpy.types.ShaderNodeTree":
-    """The group for one cloud kind (built on first use, then shared by every layer of that kind)."""
-    name = owned_name(f"Cloud Layer {kind}")
+def density_group(quality: Quality, soft: bool = False) -> "bpy.types.ShaderNodeTree":
+    """The density field at a noise coordinate in image repeats (see module docstring); built once per tier. ``soft`` leaves out the fine octaves."""
+    fine = FINE_DETAIL[quality] and not soft
+    name = f"{DENSITY_GROUP} {quality}{'' if fine or not FINE_DETAIL[quality] else ' Soft'}"
+    image = noise_image()
     existing = bpy.data.node_groups.get(name)
     if existing is not None and existing.get(OWNED_PROP):
         return existing
-    size, stretch, warp, softness, opacity, reach = KIND_SHAPE[kind]
-    F, V, C = "NodeSocketFloat", "NodeSocketVector", "NodeSocketColor"
+    group = _new_group(name, [("Coordinate", _V3, (0.0, 0.0, 0.0)), ("Warp", "NodeSocketFloat", 0.0), *_inputs(("base", "fine"))], [("Density", "NodeSocketFloat")])
+    b = NodeBuilder(group)
+    gi = b.add("NodeGroupInput", "Inputs", 0)
+    go = b.add("NodeGroupOutput", "Outputs", 9)
+    i = gi.outputs
+
+    uv = i["Coordinate"]
+    warp = _read(b, "Warp", image, uv, 3)
+    warp_rgb = b.add("ShaderNodeSeparateColor", "Warp Channels", 4)
+    b.link(warp["Color"], warp_rgb.inputs[0])
+    warp_xy = b.add("ShaderNodeCombineXYZ", "Warp Vector", 4)
+    b.link(warp_rgb.outputs["Blue"], warp_xy.inputs["X"])
+    b.link(warp["Alpha"], warp_xy.inputs["Y"])
+    centred = b.vmath("Warp Centred", "SUBTRACT", warp_xy.outputs[0], (0.5, 0.5, 0.0), col=4)
+    moved = b.vmath("Warp Offset", "SCALE", centred.outputs[0], col=5, scale=i["Warp"])
+    warped = b.vmath("Warped Coordinate", "ADD", uv, moved.outputs[0], col=5)
+
+    total = _field(b, "Base", image, warped.outputs[0], i["Base"], 6)
+    if fine:
+        fine_uv = b.vmath("Fine Coordinate", "SCALE", warped.outputs[0], col=5, scale=float(cloudnoise.FINE_SCALE))
+        total = b.math("Base And Fine", "ADD", total, _field(b, "Fine", image, fine_uv.outputs[0], i["Fine"], 6), col=9).outputs[0]
+    out = b.math("Density", "MULTIPLY", total, 1.0, col=9, clamp=True)
+    b.link(out.outputs[0], go.inputs["Density"])
+    return group
+
+
+def add_density(b: NodeBuilder, tag: str, group, coordinate, warp, base, fine, col: int):
+    """A ``density_group`` node fed with sockets (``fine`` may be None for a soft group); its Density output."""
+    node = b.add("ShaderNodeGroup", tag, col)
+    node.node_tree = group
+    for name, socket in (("Coordinate", coordinate), ("Warp", warp), ("Base", base), ("Fine", fine)):
+        if socket is not None:
+            b.link(socket, node.inputs[name])
+    return node.outputs["Density"]
+
+
+def layer_group(quality: Quality) -> "bpy.types.ShaderNodeTree":
+    """The group of one cloud layer at a quality tier (built on first use, then shared by every slot of every world)."""
+    here, toward_sun = density_group(quality), density_group(quality, soft=True)
+    name = f"{LAYER_GROUP} {quality}"
+    existing = bpy.data.node_groups.get(name)
+    if existing is not None and existing.get(OWNED_PROP):
+        return existing
+    F, V, C = "NodeSocketFloat", _V3, "NodeSocketColor"
     group = _new_group(
         name,
         [
             ("Direction", V, (0.0, 0.0, 1.0)), ("Sun Direction", V, (0.0, 0.0, 1.0)), ("Sun Colour", C, (1.0, 1.0, 1.0, 1.0)),
-            ("Ambient Colour", C, (0.3, 0.4, 0.5, 1.0)), ("Altitude", F, 1500.0), ("Thickness", F, 500.0), ("Coverage", F, 0.5),
-            ("Wind Offset", V, (0.0, 0.0, 0.0)), ("Wind Angle", F, 0.0), ("Evolution", F, 0.0), ("Seed", F, 0.0),
-            ("Sun Samples", F, 3.0), ("Detail", F, 5.0),
+            ("Ambient Colour", C, (0.3, 0.4, 0.5, 1.0)), *_inputs(LAYER_FIELDS),
         ],
         [("Colour", C), ("Alpha", F)],
     )
@@ -171,59 +239,33 @@ def layer_group(kind: str) -> "bpy.types.ShaderNodeTree":
     gi = b.add("NodeGroupInput", "Inputs", 0)
     go = b.add("NodeGroupOutput", "Outputs", 20)
     i = gi.outputs
-    dens = density_group()
+    layer = {field: i[_label(field)] for field in LAYER_FIELDS}
+    sheet = b.add("ShaderNodeSeparateXYZ", "Sheet Values", 1)
+    b.link(i["Sheet"], sheet.inputs[0])
+    altitude, opacity, warp = sheet.outputs
 
     sep = b.add("ShaderNodeSeparateXYZ", "View Components", 1)
     b.link(i["Direction"], sep.inputs[0])
     dz = sep.outputs["Z"]
     dz_safe = b.math("Elevation Floor", "MAXIMUM", dz, 0.02, col=1)
-    dist = b.math("Distance To Layer", "DIVIDE", i["Altitude"], dz_safe.outputs[0], col=2)
-    hit = b.vmath("Layer Position", "SCALE", i["Direction"], col=3)
-    b.link(dist.outputs[0], hit.inputs["Scale"])
+    dist = b.math("Distance To Layer", "DIVIDE", altitude, dz_safe.outputs[0], col=2)
+    hit = b.add("ShaderNodeCombineXYZ", "Layer Position", 3)  # (east m, north m, 1)
+    hit.inputs["Z"].default_value = 1.0
+    for axis in ("X", "Y"):
+        b.link(b.math(f"Layer Position {axis}", "MULTIPLY", sep.outputs[axis], dist.outputs[0], col=2).outputs[0], hit.inputs[axis])
+    uv = b.add("ShaderNodeCombineXYZ", "Noise Coordinate", 4)
+    for field, axis in (("u", "X"), ("v", "Y")):
+        b.link(b.vmath(f"Coordinate {field}", "DOT_PRODUCT", hit.outputs[0], layer[field], col=3).outputs["Value"], uv.inputs[axis])
+    d0 = add_density(b, "Density Here", here, uv.outputs[0], warp, layer["base"], layer["fine"], 5)
 
-    def density_at(tag: str, pos_socket, col: int, detail_socket=None):
-        n = b.add("ShaderNodeGroup", f"Density {tag}", col)
-        n.node_tree = dens
-        _tagged(n)
-        n.inputs["Feature Size"].default_value = size
-        n.inputs["Stretch"].default_value = stretch
-        n.inputs["Warp"].default_value = warp
-        n.inputs["Softness"].default_value = softness
-        b.link(pos_socket, n.inputs["Position"])
-        for sock in ("Evolution", "Wind Offset", "Seed", "Coverage", "Wind Angle"):
-            b.link(i[sock], n.inputs[sock])
-        b.link(detail_socket if detail_socket is not None else i["Detail"], n.inputs["Detail"])
-        return n.outputs["Density"]
-
-    d0 = density_at("Here", hit.outputs[0], 4)
-
-    # Step toward the sun across the sheet: the horizontal part of the sun direction over its elevation, times the reach.
-    ssep = b.add("ShaderNodeSeparateXYZ", "Sun Components", 1)
-    b.link(i["Sun Direction"], ssep.inputs[0])
-    sz = b.math("Sun Elevation Floor", "MAXIMUM", ssep.outputs["Z"], 0.15, col=2)
-    reach_m = b.math("Reach", "MULTIPLY", i["Thickness"], reach, col=2)
-    sx = b.math("Sun Step X", "DIVIDE", ssep.outputs["X"], sz.outputs[0], col=3)
-    sy = b.math("Sun Step Y", "DIVIDE", ssep.outputs["Y"], sz.outputs[0], col=3)
-    sxm = b.math("Sun Step X Metres", "MULTIPLY", sx.outputs[0], reach_m.outputs[0], col=4)
-    sym = b.math("Sun Step Y Metres", "MULTIPLY", sy.outputs[0], reach_m.outputs[0], col=4)
-    step = b.add("ShaderNodeCombineXYZ", "Sun Step", 5)
-    b.link(sxm.outputs[0], step.inputs["X"])
-    b.link(sym.outputs[0], step.inputs["Y"])
-    n_safe = b.math("Samples Floor", "MAXIMUM", i["Sun Samples"], 1.0, col=2)
-
+    samples = SUN_SAMPLES[quality]
     total = None
-    for k in range(MAX_SUN_SAMPLES):
-        frac = b.math(f"Sample {k} Fraction", "DIVIDE", k + 0.5, n_safe.outputs[0], col=5)
-        enabled = b.math(f"Sample {k} Enabled", "LESS_THAN", float(k), i["Sun Samples"], col=5)
-        off = b.vmath(f"Sample {k} Offset", "SCALE", step.outputs[0], col=6)
-        b.link(frac.outputs[0], off.inputs["Scale"])
-        pos = b.vmath(f"Sample {k} Position", "ADD", hit.outputs[0], off.outputs[0], col=7)
-        # A switched-off sample costs a one-octave noise instead of the full one: the GPU evaluates every node either way.
-        detail_k = b.math(f"Sample {k} Detail", "MULTIPLY", i["Detail"], enabled.outputs[0], col=6)
-        dk = density_at(f"Sun {k}", pos.outputs[0], 8, detail_k.outputs[0])
-        wk = b.math(f"Sample {k} Weighted", "MULTIPLY", dk, enabled.outputs[0], col=9)
-        total = wk if total is None else b.math(f"Sample {k} Sum", "ADD", total.outputs[0], wk.outputs[0], col=10)
-    mean = b.math("Toward Sun Density", "DIVIDE", total.outputs[0], n_safe.outputs[0], col=11)
+    for k in range(samples):
+        pos = b.vmath(f"Sample {k} Offset", "MULTIPLY_ADD", i["Step"], ((k + 0.5) / samples,) * 3, col=6)
+        b.link(uv.outputs[0], pos.inputs[2])
+        dk = add_density(b, f"Density Sun {k}", toward_sun, pos.outputs[0], warp, layer["base"], None, 8)
+        total = dk if total is None else b.math(f"Sample {k} Sum", "ADD", total, dk, col=10).outputs[0]
+    mean = b.math("Toward Sun Density", "DIVIDE", total, float(samples), col=11)
 
     # Lighting: shade falls off with the cloud between here and the sun, and with own thickness (powder / dark base).
     tau_a = b.math("Optical Depth Sun", "MULTIPLY", mean.outputs[0], 3.0, col=12)
@@ -277,59 +319,122 @@ def runtime_input(b: NodeBuilder, field: str, col: int) -> "bpy.types.NodeSocket
     return node.outputs["Vector"] if FIELDS[field] == 3 else node.outputs["Fac"]
 
 
-def build_clouds(world: "bpy.types.World", layers: tuple[CloudLayer, ...], quality: Quality) -> None:
-    """Add (or replace) the cloud layers of a world made by ``world_nodes.build_world`` (call it after that function:
-    rebuilding the world drops the cloud nodes). Nodes are named ``SkyScape Cloud ...``; the layers composite over the
-    ``Moon Add`` output, highest first, and feed the Background colour. Node groups are shared datablocks. Time, sun
-    direction and sun colour are read from the runtime values (``clouds_runtime``), so nothing here changes per frame."""
-    tree = world.node_tree
+def layer_sockets(b: NodeBuilder, slot: int, col: int) -> dict:
+    """The runtime sockets of layer slot ``slot``: field -> socket."""
+    return {field: runtime_input(b, f"cloud{slot}_{field}", col) for field in LAYER_FIELDS}
+
+
+def build_clouds(tree: "bpy.types.NodeTree", quality: Quality) -> None:
+    """Add (or replace) the cloud layer slots of a sky tree made by ``world_nodes.build_world`` (call it after that
+    function: rebuilding the world drops the cloud nodes). Nodes are named ``SkyScape Cloud ...``; the slots composite over
+    the ``Moon Add`` output, highest layer first, and feed the tree's ``Colour`` output. The layers and the moment are read
+    from the runtime values (``layers_runtime``, ``clouds_runtime``), so nothing here depends on the weather."""
     for node in list(tree.nodes):
         if node.get(OWNED_PROP) and node.name.startswith(CLOUD_PREFIX):
             tree.nodes.remove(node)
-    base = tree.nodes[owned_name("Moon Add")].outputs[2]
-    bg = tree.nodes[owned_name("Background")]
+    current = tree.nodes[owned_name("Moon Add")].outputs[2]
+    result = tree.nodes[owned_name("Outputs")].inputs["Colour"]
     view = tree.nodes[owned_name("View Direction")].outputs["Generated"]
     b = NodeBuilder(tree)
     b._rows = dict.fromkeys(range(30), 20)  # lay cloud nodes out below the sky nodes
 
     sun = runtime_input(b, "sun_direction", 0)
     sun_col = runtime_input(b, "cloud_sun_rgb", 0)
-    clock = runtime_input(b, "cloud_clock_s", 0)
-    evo = b.math("Cloud Evolution", "DIVIDE", clock, EVOLUTION_SECONDS, col=1)
     amb_tint = b.add("ShaderNodeRGB", "Cloud Ambient Colour", 0)
     amb_tint.outputs[0].default_value = (0.8, 0.85, 0.95, 1.0)
     # Shaded cloud takes the sky's own colour in that direction (so twilight glow and night darkness come for free).
     amb = b.vmath("Cloud Ambient From Sky", "MULTIPLY", tree.nodes[owned_name("Sky Colour")].outputs["Colour"], amb_tint.outputs[0], col=1)
 
-    current = base
-    for idx in sorted(range(len(layers)), key=lambda k: -layers[k].base_altitude_m):  # highest first
-        layer = layers[idx]
-        gnode = b.add("ShaderNodeGroup", f"Cloud Layer {idx}", 2)
-        gnode.node_tree = layer_group(layer.kind)
-        _tagged(gnode)
-        gnode.inputs["Altitude"].default_value = layer.base_altitude_m
-        gnode.inputs["Thickness"].default_value = layer.thickness_m
-        gnode.inputs["Coverage"].default_value = layer.coverage
-        gnode.inputs["Seed"].default_value = (layer.seed % 997) * 1.37
-        gnode.inputs["Wind Angle"].default_value = _wind_angle_rad(layer.wind_direction_deg)
-        gnode.inputs["Sun Samples"].default_value = float(SUN_SAMPLES[quality])
-        gnode.inputs["Detail"].default_value = NOISE_DETAIL[quality]
-        to_x, to_y = _wind_to_vector(layer.wind_speed_ms, layer.wind_direction_deg)
-        wind = b.vmath(f"Cloud Layer {idx} Wind Offset", "SCALE", (to_x, to_y, 0.0), col=1, scale=clock)  # metres moved so far
-        b.link(view, gnode.inputs["Direction"])
-        b.link(sun, gnode.inputs["Sun Direction"])
-        b.link(sun_col, gnode.inputs["Sun Colour"])
-        b.link(amb.outputs[0], gnode.inputs["Ambient Colour"])
-        b.link(wind.outputs[0], gnode.inputs["Wind Offset"])
-        b.link(evo.outputs[0], gnode.inputs["Evolution"])
-        mix = b.add("ShaderNodeMix", f"Cloud Layer {idx} Mix", 3, data_type="RGBA", blend_type="MIX")
-        b.link(gnode.outputs["Alpha"], mix.inputs["Factor"])
+    group = layer_group(quality)
+    for slot in reversed(range(MAX_LAYERS)):  # slots hold the layers lowest first: composite the highest first
+        node = b.add("ShaderNodeGroup", f"Cloud Layer {slot}", 2)
+        node.node_tree = group
+        for name, socket in (("Direction", view), ("Sun Direction", sun), ("Sun Colour", sun_col), ("Ambient Colour", amb.outputs[0])):
+            b.link(socket, node.inputs[name])
+        for field, socket in layer_sockets(b, slot, 0).items():
+            b.link(socket, node.inputs[_label(field)])
+        mix = b.add("ShaderNodeMix", f"Cloud Layer {slot} Mix", 3, data_type="RGBA", blend_type="MIX")
+        b.link(node.outputs["Alpha"], mix.inputs["Factor"])
         b.link(current, mix.inputs[6])
-        b.link(gnode.outputs["Colour"], mix.inputs[7])
+        b.link(node.outputs["Colour"], mix.inputs[7])
         current = mix.outputs[2]
-    for link in list(bg.inputs["Color"].links):
-        tree.links.remove(link)
-    b.link(current, bg.inputs["Color"])
+    b.link(current, result)  # an input takes one link: this replaces the world's own
+
+
+def shadow_base_m(layers: Sequence[CloudLayer]) -> float | None:
+    """Altitude (metres) of the lowest layer that casts a shadow, where the shadow plane sits; ``None`` when none does."""
+    return min((layer.base_altitude_m for layer in layers if layer.kind not in NO_SHADOW_KINDS), default=None)
+
+
+def _layer_values(layer: CloudLayer, quality: Quality, clock_s: float, sun: Vec3) -> dict[str, Vec3]:
+    size, stretch, warp, softness, opacity, reach = KIND_SHAPE[layer.kind]
+    # Position in the pattern, noise units: (position - wind * clock) turned so that x runs along the wind, over the feature
+    # size (streaks: stretched along x), plus where the seed starts. As two rows of a matrix with (x, y, 1).
+    angle = _wind_angle_rad(layer.wind_direction_deg)
+    cos_a, sin_a = math.cos(angle), math.sin(angle)
+    size = max(size, 1.0)
+    along, across = 1.0 / (size * max(stretch, 1.0)), 1.0 / size
+    rows = ((cos_a * along, sin_a * along), (-sin_a * across, cos_a * across))
+    to_x, to_y = _wind_to_vector(layer.wind_speed_ms, layer.wind_direction_deg)
+    reach_m = layer.thickness_m * reach / max(sun[2], 0.15)
+    values: dict[str, Vec3] = {}
+    step = []
+    for name, (x, y), start in zip(("u", "v"), rows, cloudnoise.seed_offset(layer.seed), strict=True):
+        constant = math.fmod(start - (x * to_x + y * to_y) * clock_s, DRIFT_FOLD)  # small numbers keep 32-bit floats exact
+        values[name] = (x / cloudnoise.PERIOD, y / cloudnoise.PERIOD, constant / cloudnoise.PERIOD)
+        step.append((x * sun[0] + y * sun[1]) * reach_m / cloudnoise.PERIOD)
+    values["step"] = (step[0], step[1], 0.0)
+
+    # Density = (contrast * noise - threshold) / softness, clamped. The noise is roughly 0.5 +- 0.1: stretch it to +-0.22,
+    # then threshold so that about ``coverage`` of the sky is above it (a normal curve: slope -0.7 per unit of coverage
+    # around 0.5); fully covered near 1. The noise is R cos + G sin of the two fields: one pattern turning into another.
+    contrast, edge = 2.2, max(softness, 0.02)
+    threshold = 0.85 - 0.7 * layer.coverage - 0.35 * min(max(6.0 * layer.coverage - 4.8, 0.0), 1.0)
+    weights = cloudnoise.octave_weights(NOISE_OCTAVES[quality])
+    turn = clock_s * 0.5 * math.pi / EVOLUTION_SECONDS
+    for name, weight, speed, level in (("base", weights[0], 1.0, (0.5 - threshold) / edge), ("fine", weights[1], FINE_EVOLUTION, 0.0)):
+        gain = contrast * weight / edge
+        r, g = gain * math.cos(turn * speed), gain * math.sin(turn * speed)
+        values[name] = (r, g, level - 0.5 * (r + g))  # the fields are centred on 0.5
+    opacity *= min(20.0 * layer.coverage, 1.0)  # a coverage near 0 is a clear sky, whatever the noise
+    values["sheet"] = (layer.base_altitude_m, opacity, 2.0 * warp / cloudnoise.PERIOD)
+    return values
+
+
+def layers_runtime(layers: Sequence[CloudLayer], quality: Quality, clock_s: float, sun_direction: Vec3) -> dict[str, Vec3]:
+    """The runtime values of every layer slot (pure; see ``runtime`` for the fields and units) at cloud clock ``clock_s``
+    (seconds) under a sun toward ``sun_direction`` (unit, world axes). Slots hold the layers lowest first; the slots left
+    over are fully transparent."""
+    if len(layers) > MAX_LAYERS:
+        raise ValueError(f"at most {MAX_LAYERS} cloud layers, got {len(layers)}")
+    ordered = sorted(layers, key=lambda layer: layer.base_altitude_m)
+    values: dict[str, Vec3] = {}
+    for slot in range(MAX_LAYERS):
+        fields = _layer_values(ordered[slot], quality, clock_s, sun_direction) if slot < len(ordered) else {}
+        values |= {f"cloud{slot}_{name}": fields.get(name, (0.0, 0.0, 0.0)) for name in LAYER_FIELDS}
+    return values
+
+
+def shadow_layers(layers: Sequence[CloudLayer]) -> list[CloudLayer]:
+    """The layers that cast a shadow, lowest first."""
+    return sorted((layer for layer in layers if layer.kind not in NO_SHADOW_KINDS), key=lambda layer: layer.base_altitude_m)
+
+
+def shadow_values(
+    layers: Sequence[CloudLayer], quality: Quality, clock_s: float, sun_direction: Vec3, points_m: Sequence[tuple[float, float]]
+) -> list[dict]:
+    """What the shadow plane's material needs of each shadow-casting layer, lowest first: ``coordinate``, the noise
+    coordinate (u, v in repeats) at each of ``points_m`` (east m, north m, on the plane), following the sun
+    ray from the plane, at the lowest layer, up to the layer; ``base``, as in ``runtime``; ``opacity``."""
+    casting = shadow_layers(layers)
+    sun, out = sun_direction, []
+    for layer in casting:
+        values = _layer_values(layer, quality, clock_s, sun)
+        climb = (layer.base_altitude_m - casting[0].base_altitude_m) / max(sun[2], MIN_LIFT_SINE)
+        at = [(x + sun[0] * climb, y + sun[1] * climb) for x, y in points_m]
+        coordinate = [(*(a * x + b * y + c for a, b, c in (values["u"], values["v"])), 0.0) for x, y in at]
+        out.append({"coordinate": coordinate, "base": values["base"], "opacity": values["sheet"][1]})
+    return out
 
 
 def clouds_runtime(simulated_seconds: float, sun_direction: Vec3) -> dict[str, float | tuple]:

@@ -20,9 +20,10 @@ import bpy
 from bpy.app.handlers import persistent
 
 from .sky import driver, probe_refresh
+from .sky.cloud_nodes import forget_noise
 from .sky.night_nodes import forget_star_image
 from .sky.scene_setup import find_owned, is_owned
-from .sky.world_nodes import forget_tables
+from .sky.table_image import complete_tables, forget_tables, stop_background_fill
 from .timeline import simulated_seconds_at_frame, time_at_frame
 
 _spec_cache: dict[tuple, object] = {}
@@ -99,8 +100,10 @@ def rendering() -> bool:
 
 @persistent
 def render_init_handler(_scene=None, _depsgraph=None) -> None:
+    """Fill the sky tables first: during the render only its own thread runs our frame handler, and it must not write images."""
     global _render_depth
     _render_depth += 1
+    complete_tables()
 
 
 @persistent
@@ -116,6 +119,7 @@ def load_post_handler(_filepath=None) -> None:
     _spec_cache.clear()
     forget_star_image()
     forget_tables()
+    forget_noise()
     probe_refresh.forget()
     for scene in bpy.data.scenes:
         settings = getattr(scene, "skyscape", None)
@@ -175,4 +179,5 @@ def unregister() -> None:
     for list_name, function in _HANDLERS:
         _remove_ours(getattr(bpy.app.handlers, list_name), function)
     _spec_cache.clear()
+    stop_background_fill()
     _render_depth = 0

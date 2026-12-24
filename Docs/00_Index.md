@@ -4,6 +4,7 @@
 | Thread | Doc | Status |
 |--------|-----|--------|
 | v1 implementation | `superpowers/plans/2026-12-11-skyscape-implementation.md` | Tasks 0-19 done (Background Set works; time/coords; sun position; solar events; time zones and DST; moon; planets; stars, sky rotation, Milky Way; offline cities; online lookup, coordinate paste; sun light model; sky condition; timeline; sky scene create/remove; world shader: Nishita atmosphere, stars, Milky Way, moon with phase, planets; cloud layers with lit form, wind and evolution; derived sun lamp and moving cloud-shadow plane; settings, operators and sidebar panels), frame handler, persistence and timelapse drive; Task 20 next |
+| Performance pass | `Done/performance-pass-prompt.md`, numbers in `05_Testing.md` | Done, owner approved the look 2026-12-23, merged to `main`; still open: a run on the RTX desktop |
 
 ## Documents
 | File | What it is |
@@ -21,7 +22,7 @@ skyscape/                 the extension (zip root for Blender Extensions)
   constants.py           OWNED_PROP, NAME_PREFIX, role and scene-mode names, owned_name(), pure Python
   timeline.py             frame to simulated UTC (linear time, linear shadow angle, dwell) and the linear wind clock, pure Python
   __init__.py             register/unregister (properties, operators, panels)
-  handlers.py             (bpy) persistent frame_change_post (timelapse or manual/keyframed time; tags the scene while rendering and skips the probe refresh then), load_post (rebuild skies, re-bake star map), undo_post/redo_post (refill a sky table an undo brought back blank) and render_init/complete/cancel (render-state count) handlers, registered once
+  handlers.py             (bpy) persistent frame_change_post (timelapse or manual/keyframed time; tags the scene while rendering and skips the probe refresh then), load_post (rebuild skies, re-bake star map), undo_post/redo_post (refill a sky table or cloud noise an undo brought back blank) and render_init/complete/cancel (render-state count) handlers, registered once
   properties.py           (bpy) SkyScapeSettings on Scene.skyscape, update callbacks, quiet(), found_places; operators.py (bpy) create/remove sky, search, online, paste, map, event, randomize, timelapse; panels.py (bpy) sidebar: Place, Time (+Timelapse), Sky, Advanced (5 sub-panels)
   astro/                  pure-Python astronomy: timeutil.py (JD, delta T, sidereal), coords.py, sun.py (apparent sun, refraction),
                           solartime.py (equation of time, solar time), events.py (dawn to dusk, polar status),
@@ -32,9 +33,11 @@ skyscape/                 the extension (zip root for Blender Extensions)
   geo/                    tz.py (bundled IANA zones, DST resolution, offset labels), cities.py (offline GeoNames search, nearest),
                           online.py (optional Open-Meteo lookup, OnlineError), coords_text.py (paste parser)
   sky/                    scene_setup.py (bpy: create_sky, remove_sky, find_owned; tag-based ownership), lighting.py (air mass, spectral-band sun irradiance, CCT, kelvin_to_rgb, softness, diffuse share), pure Python
-                          world_nodes.py (bpy: build_world, world_runtime, table_image, atmosphere_params, working_space_xyz_to_rgb (D65 XYZ to the file's working space via the bundled OCIO; prints a SkyScape: line on a fallback), table_is_filled/world_table: sky table lookup group per atmosphere and working space, camera-only sun disc drawn like Cycles (bottom-top ramp, Earth-limb cut), + night mix; per-frame values from runtime attributes), night_nodes.py (bpy: star map bake, Milky Way, moon, planets),
-                          cloud_nodes.py (bpy: build_clouds, clouds_runtime; shared density group + a group per cloud kind; cloud clock and colours from runtime attributes),
-                          sun_light.py (bpy: apply_sun_light, SunOverrides, SUN_ENERGY_PER_W_M2 calibration), shadow_plane.py (bpy: build/update the cloud-shadow plane; its material reads the runtime cloud clock)
+                          world_nodes.py (bpy: build_world: the World itself holds 3 nodes, the rest is in the SkyScape Sky group; world_runtime, atmosphere_params, working_space_xyz_to_rgb (D65 XYZ to the file's working space via the bundled OCIO; prints a SkyScape: line on a fallback), table_is_filled/world_table: sky table lookup group per atmosphere and working space, camera-only sun disc drawn like Cycles (bottom-top ramp, Earth-limb cut), + night mix; per-frame values from runtime attributes), night_nodes.py (bpy: star map bake, Milky Way, moon, planets),
+                          cloudnoise.py (the tileable 1024x1024 cloud noise, and the pre-warped copy for shadows; same spread as Blender's Noise Texture; pure, no bpy)
+                          cloud_nodes.py (bpy: noise images, density groups, build_clouds with 1/3/6 sun samples per tier; layers_runtime/shadow_values: all per-layer maths on the CPU, so weather sliders and time edit no node),
+                          table_image.py (bpy: the sky-table image; only the tiles the sun needs are computed at once, a worker thread fills the rest when the sliders rest, complete_tables before a render),
+                          sun_light.py (bpy: apply_sun_light, SunOverrides, SUN_ENERGY_PER_W_M2 calibration), shadow_plane.py (bpy: build/update the cloud-shadow plane; its material reads one texture per casting layer and values stored on the plane's own corners)
                           runtime.py (bpy: per-frame values as raw custom properties scene["skyscape_rt_<field>"]: FIELDS, write_runtime (only changed values), clear_runtime, runtime_socket = a View Layer Attribute node; moving through time edits no node)
                           probe_refresh.py (throttled world light-probe refresh: should_refresh pure, note_sun with one bpy.app.timers callback per world)
                           night_math.py (night factor, star brightness and colour, pure), nodebuilder.py (tagged node helper)

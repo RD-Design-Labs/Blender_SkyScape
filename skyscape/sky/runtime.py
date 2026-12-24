@@ -7,14 +7,24 @@ tree. Animation renders only see a value written by a frame handler if the handl
 
 Units per field: directions are unit vectors in world space (dimensionless); ``celestial_pole``/``celestial_x``/
 ``celestial_y``/``celestial_z`` are the unit axes of the celestial frame in world space; ``night_factor`` is 0..1;
-``sun_disc_bottom_rgb``, ``sun_disc_top_rgb`` and ``cloud_sun_rgb`` are linear RGB radiances; ``cloud_clock_s`` is seconds;
-``planet_<name>_strength`` is a dimensionless brightness multiplier.
+``sun_disc_bottom_rgb``, ``sun_disc_top_rgb`` and ``cloud_sun_rgb`` are linear RGB radiances; ``cloud_clock_s`` is seconds
+(a record of the cloud clock: no shader reads it, the ``cloud<slot>_`` values are computed from it);
+``planet_<name>_strength`` is a dimensionless brightness multiplier; ``table_fade_per_rad`` is log radiance per radian of
+sun elevation below the sky table; ``earth_limb_rad`` is the (negative) elevation of the Earth's limb.
+
+The sky's clouds are here too, not in node sockets, so the weather sliders edit no shader, and whatever is the same for
+every pixel (wind drift, rotation, evolution, threshold) is already worked out. Per layer slot ``i``, for ``cloud_nodes``:
+``cloud<i>_u``, ``cloud<i>_v`` (x, y, constant: the noise image coordinate, in repeats, is their dot product with
+(east m, north m, 1)); ``cloud<i>_base``, ``cloud<i>_fine`` (weights of the noise's R and G, and a constant; coarse and
+fine); ``cloud<i>_sheet`` (altitude m, opacity, warp in repeats); ``cloud<i>_step`` (step toward the sun in repeats, for
+self-shadow). Keep the fields few: EEVEE searches a table for each attribute at each pixel.
 """
 
 from collections.abc import Mapping
 
 import bpy
 
+from .cloudmodel import MAX_LAYERS
 from .night_nodes import PLANET_COLORS
 from .nodebuilder import NodeBuilder
 
@@ -32,7 +42,13 @@ FIELDS: dict[str, int] = {
     "sun_disc_top_rgb": 3,
     "cloud_sun_rgb": 3,
     "cloud_clock_s": 1,
+    "table_fade_per_rad": 1,
+    "earth_limb_rad": 1,
 }
+LAYER_FIELDS = ("u", "v", "base", "fine", "sheet", "step")
+for _slot in range(MAX_LAYERS):
+    for _field in LAYER_FIELDS:
+        FIELDS[f"cloud{_slot}_{_field}"] = 3
 for _planet in PLANET_COLORS:
     FIELDS[f"planet_{_planet}_direction"] = 3
     FIELDS[f"planet_{_planet}_strength"] = 1

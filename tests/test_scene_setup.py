@@ -242,12 +242,12 @@ def test_remove_leaves_no_orphan_datablocks(user_file):
 def test_remove_also_drops_the_shader_node_groups_and_images_the_world_used(user_file):
     from skyscape.sky.cloud_nodes import build_clouds
     from skyscape.sky.cloudmodel import build_sky_state
-    from skyscape.sky.world_nodes import build_world
+    from skyscape.sky.world_nodes import build_world, sky_tree
 
     handle = create_sky(bpy.context)
     state = build_sky_state(0.5, 3)
     build_world(handle.world, state, "draft")
-    build_clouds(handle.world, state.layers, "draft")
+    build_clouds(sky_tree(handle.world), "draft")
     from skyscape.sky.shadow_plane import build_shadow_plane
 
     build_shadow_plane(handle, state.layers, "draft")

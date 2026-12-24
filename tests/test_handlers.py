@@ -20,8 +20,8 @@ from skyscape.astro.timeutil import julian_day  # isort: skip
 from skyscape.constants import OWNED_PROP  # isort: skip
 from skyscape.sky import driver  # isort: skip
 from skyscape.sky.night_nodes import forget_star_image  # isort: skip
-from skyscape.sky import world_nodes  # isort: skip
-from skyscape.sky.runtime import FIELDS, PREFIX, write_runtime  # isort: skip
+from skyscape.sky import cloud_nodes, table_image, world_nodes  # isort: skip
+from skyscape.sky.runtime import FIELDS, PREFIX  # isort: skip
 from skyscape.sky.scene_setup import find_owned, remove_sky  # isort: skip
 
 pytestmark = pytest.mark.blender
@@ -152,8 +152,9 @@ def test_save_and_reload_round_trip(addon):
     stars.pixels.foreach_get(pixels)
     assert pixels.max() > 0.5  # re-baked on load: a generated image would otherwise come back blank
     table = next(i for i in bpy.data.images if i.name.startswith("SkyScape Sky Table "))
-    probe = table.pixels[world_nodes._PROBE_INDEX]  # refilled on load, not the blank reloaded buffer
+    probe = table.pixels[table["skyscape_table_probe_index"]]  # refilled on load, not the blank reloaded buffer
     assert probe != 0.0 and probe == pytest.approx(table["skyscape_table_probe"])
+    assert _noise() > 0.0
     scene.frame_set(3)
     scene.skyscape.hour12 = 9
     assert not np.allclose(_sun_direction(scene), before, atol=1e-3)  # property updates still reach the sky
@@ -161,27 +162,29 @@ def test_save_and_reload_round_trip(addon):
     bpy.ops.wm.read_factory_settings(use_empty=True)
 
 
-def test_load_handler_forgets_filled_tables(addon):
-    """Review finding: a stale fill record could let a reloaded (blank) table image at a reused address pass as filled."""
-    world_nodes._filled["SkyScape Sky Table stale"] = 12345
+def test_load_handler_forgets_filled_images(addon):
+    """Review finding: a stale fill record could let a reloaded (blank) image pass as filled."""
+    table_image._fills[-1] = table_image._Fill(None, "stale", None, set())
+    cloud_nodes._noise_filled[-1] = 12345
     handlers.load_post_handler()
-    assert "SkyScape Sky Table stale" not in world_nodes._filled
+    assert -1 not in table_image._fills and -1 not in cloud_nodes._noise_filled
 
 
 def test_playback_of_100_frames_stays_inside_the_realtime_budget_in_python(ui_scene):
-    """The plan asked for 5 ms; measured cost is about 15 ms (each socket write in the 118-node world tree costs 0.27 ms, about 40 writes
-    a frame), so the gate is 25 ms: playback at 30 fps still has 8 ms to spare. Cutting writes is Task 20."""
+    """Measured 1.6 ms an update on a filled sky table (the background fill completes it within seconds of a change), 5.5 ms
+    with four more test processes running. The gate, 10 ms, is under the 15 ms the old path of node writes cost."""
     bpy.ops.skyscape.create_sky()
     s = ui_scene.skyscape
     s.tl_frame_start, s.tl_frame_end = 1, 100
     bpy.ops.skyscape.bake_timelapse()
     handlers.frame_change_handler(ui_scene)  # warm the caches
+    table_image.complete_tables()
     start = time.perf_counter()
     for frame in range(1, 101):
         ui_scene.frame_current = frame  # no depsgraph evaluation: this times only our update
         handlers.frame_change_handler(ui_scene)
     per_update_ms = (time.perf_counter() - start) * 1000.0 / 100.0
-    assert per_update_ms < 25.0, f"{per_update_ms:.2f} ms per update"
+    assert per_update_ms < 10.0, f"{per_update_ms:.2f} ms per update"
 
 
 def test_handler_survives_a_reversed_frame_range(ui_scene):
@@ -422,8 +425,8 @@ def test_two_scenes_keep_their_own_time(ui_scene):
 
 
 def test_sky_scene_mode_writes_to_the_user_scene(ui_scene, monkeypatch):
-    """Sky scene mode: the runtime values live on the user's scene only, and both the world and the cloud-shadow plane
-    (an object of the Sky scene, rendered as the user scene's Background Set) read them from there."""
+    """Sky scene mode: the runtime values live on the user's scene only, and the world reads them from
+    there. The cloud-shadow plane, an object of the Sky scene rendered as the user scene's Background Set, carries its own."""
     s = ui_scene.skyscape
     s.condition = 0.7
     bpy.ops.skyscape.create_sky()
@@ -441,18 +444,18 @@ def test_sky_scene_mode_writes_to_the_user_scene(ui_scene, monkeypatch):
     print(f"sky scene mode zenith ({time.perf_counter() - start:.1f} s) 06:00 {dawn:.5f} 12:00 {noon:.5f}")
     assert noon > 1.5 * dawn
 
-    # The shadow plane: only the user scene's cloud clock changes between two renders of the ground; the shadows move.
+    # The shadow plane: only the cloud clock changes between two renders of the ground; the shadows move.
     assert handle.shadow_plane["skyscape_layer_count"] >= 1
     altitude = handle.shadow_plane["skyscape_base_altitude_m"]
     objects = [_ground(ui_scene), _camera(ui_scene, (0.0, 0.0, altitude * 0.5), (0.0, 0.0, 0.0), angle_deg=120.0, clip_end_m=altitude * 4.0)]
-    driver.update_sky_time(handle, s)  # centre the plane over the new camera
-    monkeypatch.setattr(driver, "update_sky_time", lambda *a, **k: None)  # nothing but the writes below changes now
     _cycles(ui_scene, samples=8)
     start = time.perf_counter()
     try:
         renders = []
         for clock in (0.0, 3000.0):  # Cycles is deterministic: the same values render the same pixels (a repeat measured 0.0000)
-            write_runtime(ui_scene, {"cloud_clock_s": clock})
+            # the source of the clock, not one update: a render runs the frame handler, which moves the sky again
+            monkeypatch.setattr(driver, "manual_simulated_seconds", lambda settings, clock=clock: clock)
+            driver.update_sky_time(handle, s)  # same sun: only the clouds move
             renders.append(_render_still(ui_scene, 48, 48))
         handle.shadow_plane.hide_render = True
         bare = _luminance(_render_still(ui_scene, 48, 48))
@@ -464,7 +467,7 @@ def test_sky_scene_mode_writes_to_the_user_scene(ui_scene, monkeypatch):
     print(f"ground renders {time.perf_counter() - start:.1f} s: clock 0 {_luminance(renders[0]):.4f} clock 3000 {_luminance(renders[1]):.4f} "
           f"no plane {bare:.4f} | mean pixel change {change:.4f}")
     assert bare > 1.1 * _luminance(renders[0])  # the plane casts cloud shadow
-    assert change > 0.05  # and the shadows follow the clock written to the user scene
+    assert change > 0.05  # and the shadows follow the clock
     assert _rt_keys(handle.scene) == []
 
 
@@ -491,16 +494,17 @@ def test_sky_survives_save_and_reload(addon):
 
 def _in_use_tables():
     """The owned table images the worlds' lookup groups read."""
-    used = {n.node_tree.name for w in bpy.data.worlds if w.node_tree for n in w.node_tree.nodes if n.bl_idname == "ShaderNodeGroup" and n.node_tree}
-    return [
-        n.image for g in bpy.data.node_groups if g.name in used and g.get(OWNED_PROP)
-        for n in g.nodes if n.bl_idname == "ShaderNodeTexImage" and n.image is not None and n.image.name.startswith(world_nodes.TABLE_PREFIX)
-    ]
+    return [image for image in map(world_nodes.world_table, bpy.data.worlds) if image is not None]
+
+
+def _noise():
+    image = bpy.data.images[cloud_nodes.NOISE_IMAGE]
+    return float(image.pixels[4 * 1000])
 
 
 def test_undo_and_redo_of_an_atmosphere_change_keep_the_table_filled(addon):
-    """Final review I1: an Elevation change builds a new table and deletes the old one; Ctrl+Z brings the old image back from
-    the undo step without its pixels (a generated image regenerates blank), which drew a flat sky. The undo/redo handlers
+    """Final review I1: an Elevation change refills the table for a new atmosphere; Ctrl+Z brings the image's old key back from
+    the undo step without its old pixels (a generated image regenerates blank), which drew a flat sky. The undo/redo handlers
     refill it. Undo runs in background Blender 5.x (``bpy.ops.ed.undo`` returns FINISHED and restores the data)."""
     try:
         scene = bpy.context.scene
@@ -508,7 +512,7 @@ def test_undo_and_redo_of_an_atmosphere_change_keep_the_table_filled(addon):
         bpy.ops.skyscape.create_sky()
         bpy.ops.ed.undo_push(message="create sky")
         first = {i.name for i in _in_use_tables()}
-        bpy.context.scene.skyscape.elevation_m = 2000.0  # a new atmosphere: a new table, the old one deleted
+        bpy.context.scene.skyscape.elevation_m = 2000.0  # a new atmosphere: another table
         bpy.ops.ed.undo_push(message="elevation")
         assert {i.name for i in _in_use_tables()}.isdisjoint(first)
         assert bpy.ops.ed.undo() == {"FINISHED"}
@@ -516,11 +520,34 @@ def test_undo_and_redo_of_an_atmosphere_change_keep_the_table_filled(addon):
         assert scene.skyscape.elevation_m != 2000.0
         tables = _in_use_tables()
         assert {i.name for i in tables} == first
-        assert all(world_nodes._table_pixels_present(i) for i in tables), "undo brought back a blank sky table"
+        assert all(table_image.table_pixels_present(i) for i in tables), "undo brought back a blank sky table"
+        assert _noise() > 0.0, "undo brought back a blank cloud noise"
         assert bpy.ops.ed.redo() == {"FINISHED"}
         tables = _in_use_tables()
         assert tables and {i.name for i in tables}.isdisjoint(first)
-        assert all(world_nodes._table_pixels_present(i) for i in tables), "redo brought back a blank sky table"
+        assert all(table_image.table_pixels_present(i) for i in tables), "redo brought back a blank sky table"
+        assert _noise() > 0.0, "redo brought back a blank cloud noise"
+    finally:
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+
+
+def test_undo_of_remove_sky_brings_the_cloud_noise_back(addon):
+    """Remove Sky deletes the generated noise images and an undo brings them back blank: the undo handler refills them."""
+    try:
+        bpy.ops.ed.undo_push(message="start")
+        bpy.ops.skyscape.create_sky()
+        bpy.ops.ed.undo_push(message="create sky")
+        names = (cloud_nodes.NOISE_IMAGE, cloud_nodes.SHADOW_NOISE_IMAGE)
+        assert all(n in bpy.data.images for n in names)
+        bpy.ops.skyscape.remove_sky()
+        assert not any(n in bpy.data.images for n in names)  # otherwise this test would prove nothing
+        bpy.ops.ed.undo_push(message="remove sky")
+        assert bpy.ops.ed.undo() == {"FINISHED"}
+        for name in names:
+            image = bpy.data.images[name]
+            pixels = np.empty(len(image.pixels), dtype=np.float32)
+            image.pixels.foreach_get(pixels)
+            assert pixels[::4].std() > 0.05, f"undo brought back a blank {name}"
     finally:
         bpy.ops.wm.read_factory_settings(use_empty=True)
 
@@ -574,7 +601,7 @@ def test_file_opened_without_skyscape_renders_a_black_sky_not_a_white_one():
         bpy.ops.wm.open_mainfile(filepath=path)
         scene = bpy.context.scene
         table = next(i for i in bpy.data.images if i.name.startswith("SkyScape Sky Table "))
-        assert table.pixels[world_nodes._PROBE_INDEX] == 0.0  # really blank: nothing refilled it
+        assert table.pixels[table["skyscape_table_probe_index"]] == 0.0  # really blank: nothing refilled it
         after = _zenith_luminance(scene)
         print(f"noon zenith with SkyScape {before:.4f}, reopened without it {after:.6f}")
         assert before > 0.05, (before, after)

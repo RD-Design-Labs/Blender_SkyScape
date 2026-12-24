@@ -47,6 +47,7 @@ _OPACITY: dict[str, float] = {
 WIND_SPEED_RANGE_MS = (0.0, 25.0)
 VISIBILITY_RANGE_KM = (5.0, 80.0)
 _SEED_LIMIT = 2**31
+MAX_LAYERS = 3  # the most layers any condition makes, and the number of layer slots in the shaders
 
 OKTA_LABELS = ("Clear", "Few", "Scattered", "Broken", "Overcast")
 _BAND_EDGES = (0.1, 0.3, 0.55, 0.9)  # slider values where Clear/Few/Scattered/Broken/Overcast begin
