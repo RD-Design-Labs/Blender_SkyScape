@@ -5,7 +5,7 @@ date and time (or jump to golden hour, blue hour, a solstice), and get matching 
 stars, with the light tinted, scaled and softened correctly. Built for timelapses: clouds drift with the wind
 and the light follows the sun, with no keyframing.
 
-**Status: 0.1.2.** Usable end to end; visual refinement is ongoing (see [CHANGELOG.md](CHANGELOG.md)).
+**Status: 0.1.3.** Usable end to end; visual refinement is ongoing (see [CHANGELOG.md](CHANGELOG.md)).
 
 ## Install
 Download the extension zip (or build it, see below), then in Blender: Edit > Preferences > Get Extensions > the drop-down

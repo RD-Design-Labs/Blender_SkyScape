@@ -1,5 +1,5 @@
 """Dev-only: smoke path against the INSTALLED extension (not the checkout). Run in a clean profile:
-  BLENDER_USER_RESOURCES=<empty dir> blender --background --factory-startup --command extension install-file -r user_default skyscape-0.1.2.zip
+  BLENDER_USER_RESOURCES=<empty dir> blender --background --factory-startup --command extension install-file -r user_default skyscape-0.1.3.zip
   BLENDER_USER_RESOURCES=<same dir> blender --background --factory-startup --python scripts/smoke_installed.py
 Prints SMOKE PASS when create sky, change time and remove sky all work and leave the scene as found.
 """
