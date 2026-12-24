@@ -19,6 +19,7 @@ import types
 import bpy
 from bpy.app.handlers import persistent
 
+from .clock_dial import close_dial_handler
 from .properties import show_state_values
 from .sky import driver, probe_refresh
 from .sky.cloud_nodes import forget_noise
@@ -131,6 +132,7 @@ def undo_redo_post_handler(*_args) -> None:
 
 _HANDLERS = (
     ("frame_change_post", frame_change_handler),
+    ("load_pre", close_dial_handler),
     ("load_post", load_post_handler),
     ("undo_post", undo_redo_post_handler),
     ("redo_post", undo_redo_post_handler),

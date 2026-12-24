@@ -8,8 +8,8 @@ import math
 from dataclasses import dataclass
 
 DAY_MINUTES = 1440
-HOUR_HAND_LENGTH = 0.55  # of the face radius
-MINUTE_HAND_LENGTH = 0.82
+HOUR_HAND_LENGTH = 0.42  # of the face radius
+MINUTE_HAND_LENGTH = 0.62  # ends short of the numerals
 _DEGREES_PER_MINUTE = {"minute": 6.0, "hour": 0.5}
 _BASE_RADIUS_PX = 105.0  # at UI scale 1
 _MARGIN_PX = 12.0
