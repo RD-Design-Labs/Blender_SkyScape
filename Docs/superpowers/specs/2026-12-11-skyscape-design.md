@@ -69,6 +69,7 @@ In priority order, from the user:
 
 ### 5.3 Time and events
 - Time modes: clock (AM/PM), solar time. Hours and minutes entry; AM/PM.
+  - *Amended 2026-12-23 (`2026-12-23-ui-cleanup-design.md`):* the date is a calendar popup, clock time a dial over the viewport, solar time a slider.
 - Daily events, computed per place and date: astronomical, nautical and civil dawn; sunrise; golden hour (morning, evening); blue hour (morning, evening); solar noon; sunset; civil, nautical and astronomical dusk; solar midnight; moonrise, moonset, moon transit.
 - Yearly events: summer and winter solstice, spring and autumn equinox, next full moon, new moon, supermoon.
 - **Milky Way finder:** best Milky Way core viewing time for the place and date.
@@ -100,6 +101,7 @@ In priority order, from the user:
 ### 5.7 Seed and randomization
 - Astronomy is never randomized. The seed varies only weather-like parameters within realistic ranges: cloud pattern, layer mix, wind direction and speed, haze/visibility, cirrus streak direction, cloud base height.
 - **Locks** per parameter group (for example lock Sky Condition and Wind, shuffle only shapes).
+  - *Amended 2026-12-23:* Randomize draws the Sky Condition too. Condition and Layers locks hold only against Randomize; Wind and Haze locks always hold.
 
 ### 5.8 Location data
 - **Hybrid:** bundled offline city database (a few thousand cities: lat, long, elevation, timezone) for instant search; optional "look up online" for anything else; "pick on map" opens a map in the browser and pastes the result back.
@@ -118,6 +120,7 @@ SKYSCAPE
      ▸ Clouds   ▸ Atmosphere   ▸ Sun & Light   ▸ Moon & Night   ▸ North & Scene
 ```
 Main panel shows only Place, Time and Sky. All advanced controls sit under one collapsed **Advanced** group.
+*Amended 2026-12-23:* the Place readout is the name only; latitude, longitude, elevation and time zone sit in a collapsed **Manual** sub-panel.
 
 ### 5.10 Performance, versions, packaging
 - Blender 5.x and later only.

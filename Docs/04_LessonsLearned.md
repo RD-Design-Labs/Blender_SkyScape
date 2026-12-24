@@ -398,3 +398,17 @@ against 0.9 s with MANUAL 512. Set only on worlds SkyScape owns.
 ## [ui] [sun-position] The Sun Position add-on's "Sky Texture" list shows every world node (2026-12-23)
 The long list of SkyScape entries there was not textures but the nodes of the World's top level (143). They now sit in one group, so
 the list has 3.
+
+## [ui] [popup] A popup that stays open between clicks: `wm.call_panel` with `keep_open=True` (2026-12-23)
+Operator buttons inside such a popup can be clicked again and again, and its draw runs after each one. The panel needs
+`bl_options = {"INSTANCED"}`, or it is listed in the sidebar too. The calendar uses this.
+
+## [ui] [gpu] [test] Drawing over the viewport: what bites (2026-12-23)
+(1) `preferences.system.ui_scale` is **0.0 in background Blender**: anything sized by it collapses to a point, so tests need a
+stand-in. (2) A draw handler runs for every 3D viewport: compare `context.region.as_pointer()`. (3) After an undo every Python
+reference to scene data is stale, and reading one **crashes** Blender (access violation), so look settings up again on every event.
+(4) Semi-transparent edges let bright scene objects shine through a panel: mix the colour yourself and draw it opaque.
+
+## [test] [gui] A GUI test script that quits Blender overwrites the user's recovery file (2026-12-23)
+`wm.quit_blender` writes `quit.blend` into the shared temp folder, which is what File > Recover > Last Session opens. Give the test
+process its own `TEMP` and `TMP`, and leave with `os._exit(0)`.

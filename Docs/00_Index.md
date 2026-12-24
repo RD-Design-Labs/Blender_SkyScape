@@ -5,7 +5,7 @@
 |--------|-----|--------|
 | v1 implementation | `superpowers/plans/2026-12-11-skyscape-implementation.md` | Tasks 0-19 done (Background Set works; time/coords; sun position; solar events; time zones and DST; moon; planets; stars, sky rotation, Milky Way; offline cities; online lookup, coordinate paste; sun light model; sky condition; timeline; sky scene create/remove; world shader: Nishita atmosphere, stars, Milky Way, moon with phase, planets; cloud layers with lit form, wind and evolution; derived sun lamp and moving cloud-shadow plane; settings, operators and sidebar panels), frame handler, persistence and timelapse drive; Task 20 next |
 | Performance pass | `Done/performance-pass-prompt.md`, numbers in `05_Testing.md` | Done, owner approved the look 2026-12-23, merged to `main`; RTX 3080 run: Standard at 60 fps |
-| UI cleanup and clock dial | `superpowers/specs/2026-12-23-ui-cleanup-design.md` | Design awaiting the owner's approval, branch `feature/ui-cleanup` |
+| UI cleanup and clock dial | `superpowers/specs/2026-12-23-ui-cleanup-design.md` | Built on branch `feature/ui-cleanup` (plan `superpowers/plans/2026-12-23-ui-cleanup.md`), waiting for the owner's look before the merge |
 
 ## Documents
 | File | What it is |
@@ -24,8 +24,10 @@ skyscape/                 the extension (zip root for Blender Extensions)
   constants.py           OWNED_PROP, NAME_PREFIX, role and scene-mode names, owned_name(), pure Python
   timeline.py             frame to simulated UTC (linear time, linear shadow angle, dwell) and the linear wind clock, pure Python
   __init__.py             register/unregister (properties, operators, panels)
-  handlers.py             (bpy) persistent frame_change_post (timelapse or manual/keyframed time; tags the scene while rendering and skips the probe refresh then), load_post (rebuild skies, re-bake star map), undo_post/redo_post (refill a sky table or cloud noise an undo brought back blank) and render_init/complete/cancel (render-state count) handlers, registered once
+  handlers.py             (bpy) persistent frame_change_post (timelapse or manual/keyframed time; tags the scene while rendering and skips the probe refresh then), load_pre (close the clock dial), load_post (rebuild skies, re-bake star map), undo_post/redo_post (refill a sky table or cloud noise an undo brought back blank) and render_init/complete/cancel (render-state count) handlers, registered once
   properties.py           (bpy) SkyScapeSettings on Scene.skyscape, update callbacks, quiet(), found_places; operators.py (bpy) create/remove sky, search, online, paste, map, event, randomize, timelapse; panels.py (bpy) sidebar: Place, Time (+Timelapse), Sky, Advanced (5 sub-panels)
+  clockface.py            clock dial geometry: hand angles, dragging, snapping, placement, hit regions, pure Python
+  clock_dial.py           (bpy) skyscape.clock_dial: modal operator and gpu/blf draw handler of the dial; close_dial()
   astro/                  pure-Python astronomy: timeutil.py (JD, delta T, sidereal), coords.py, sun.py (apparent sun, refraction),
                           solartime.py (equation of time, solar time), events.py (dawn to dusk, polar status),
                           moon.py (Meeus ch. 47 position, phase, rise/set, supermoon, illuminance),
@@ -43,7 +45,7 @@ skyscape/                 the extension (zip root for Blender Extensions)
                           runtime.py (bpy: per-frame values as raw custom properties scene["skyscape_rt_<field>"]: FIELDS, write_runtime (only changed values), clear_runtime, runtime_socket = a View Layer Attribute node; moving through time edits no node)
                           probe_refresh.py (throttled world light-probe refresh: should_refresh pure, note_sun with one bpy.app.timers callback per world)
                           night_math.py (night factor, star brightness and colour, pure), nodebuilder.py (tagged node helper)
-                          driver.py (bpy: settings to sky: moment_utc, compute_frame, update_sky_time, build_sky, events, timelapse_spec, readouts)
+                          driver.py (bpy: settings to sky: moment_utc (manual time), current_moment (the ONLY source of "now": timelapse frame or manual time), compute_frame, update_sky_time, build_sky, events, timelapse_spec, readouts)
                           cloudmodel.py (Sky Condition to layers, seeded, locks, effective_cloud_cover), pure Python
                           skymodel.py (numpy port of Blender 5.1's Nishita sky, both types: sky_radiance, sun_disc_edges, sun_disc_radiance; colours in AtmosphereParams.xyz_to_rgb, the working space; pure, no bpy)
                           skytable.py (the sky table: 8x8 tiles of 256x128 ln-radiance per sun elevation -12..90, faded by a fixed rate per degree below -12 (below_fade_per_deg), build_table, lookup = the shader's reference (times the table alpha: a blank table reads black), table_key incl. the working-space matrix, version 3; pure, no bpy)
@@ -57,6 +59,7 @@ tests/                    one test file per skyscape/ module, flat
 scripts/make_astro_reference.py  dev-only reference generator (PyEphem) for tests/data/*.json
 scripts/bundle_zoneinfo.py        dev-only: copies tzdata zone files into skyscape/data/zoneinfo/
 scripts/benchmark_viewport.py  dev-only: sky table build time (TABLE lines), viewport frame time per quality tier, `breakdown` (per component) and `timelapse-<tier>` (real frame handler) modes (GUI Blender, copy of a scene); render_tier_compare.py renders the tiers side by side
+scripts/check_clock_dial_gui.py  dev-only: drives the dial and calendar in a real window with simulated input, with screenshots
 scripts/make_sky_reference.py   dev-only: Cycles renders of a bare Nishita node -> tests/data/nishita_reference.json (background Blender)
 scripts/spike_own_sky/          dev-only spike: Nishita baked into a sky table read with an attribute-driven sun (look, viewport cost, render behaviour); see Docs/Done/own-sky-table.md (historical: cost_probe.py's Nishita variant no longer runs)
 scripts/make_validation_reference.py  dev-only: fresh PyEphem + USNO reference for tests/data/validation_reference.json

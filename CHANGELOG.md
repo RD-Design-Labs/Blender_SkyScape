@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+- Fixed: changing a setting while the timelapse was on showed the manual time (often mid-day) until the next frame change. The sky
+  now always shows the current frame's time, and timelapse settings take effect at once.
+- Fixed: the Sky Condition slider did nothing while Condition or Layers was locked.
+- New: a clock dial over the viewport. Drag its hands and the sky follows. Solar mode has a plain slider instead.
+- New: one date button with a month calendar. The exact date and time fields are still there to type or keyframe.
+- Changed: Randomize also picks a Sky Condition unless Condition or Layers is locked, and the panel shows the sky's current wind,
+  visibility and haze.
+- Changed: a shorter Place panel, with coordinates, elevation and time zone under Manual; lock buttons show open or closed locks.
+
 ## 0.1.1 (2026-12-23)
 A speed release.
 

@@ -14,7 +14,7 @@ Download the extension zip (or build it, see below), then in Blender: Edit > Pre
 ## Quick start
 1. Open the SkyScape tab and press **Create Sky**. A separate "SkyScape Sky" scene is shown behind your scene (Background Set) with a Sun light; your own scene is not edited.
 2. **Place:** search a city (offline), paste coordinates, open the map, or (optional) look a place up online.
-3. **Time:** set the date and clock (or solar) time, or pick an event: sunrise, golden hour, blue hour, a solstice, a full moon.
+3. **Time:** pick the date on a calendar and drag the hands of the clock (or slide the solar time), or pick an event: sunrise, golden hour, blue hour, a solstice, a full moon.
 4. **Sky:** drag the Sky Condition slider from clear to overcast; the seed changes the cloud pattern. Quality (Draft, Standard, High) trades speed for detail.
 5. **Timelapse:** in the Time panel, enable Timelapse to run the sky through a span of time with the timeline; the clouds drift with the wind.
 6. **Remove Sky** puts your scene back exactly as it was.
