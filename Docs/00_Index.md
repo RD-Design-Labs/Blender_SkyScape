@@ -5,8 +5,8 @@
 |--------|-----|--------|
 | v1 implementation | `superpowers/plans/2026-12-11-skyscape-implementation.md` | Tasks 0-19 done (Background Set works; time/coords; sun position; solar events; time zones and DST; moon; planets; stars, sky rotation, Milky Way; offline cities; online lookup, coordinate paste; sun light model; sky condition; timeline; sky scene create/remove; world shader: Nishita atmosphere, stars, Milky Way, moon with phase, planets; cloud layers with lit form, wind and evolution; derived sun lamp and moving cloud-shadow plane; settings, operators and sidebar panels), frame handler, persistence and timelapse drive; Task 20 next |
 | Performance pass | `Done/performance-pass-prompt.md`, numbers in `05_Testing.md` | Done, owner approved the look 2026-12-23, merged to `main`; RTX 3080 run: Standard at 60 fps |
-| UI cleanup and clock dial | `superpowers/specs/2026-12-23-ui-cleanup-design.md` | Built on branch `feature/ui-cleanup` (plan `superpowers/plans/2026-12-23-ui-cleanup.md`), waiting for the owner's look before the merge |
-| Time panel and high-res Milky Way | `superpowers/specs/2026-12-23-time-panel-and-milky-way-design.md` | Built on branch `feature/ui-cleanup` (plan `superpowers/plans/2026-12-23-time-panel-and-milky-way.md`), waiting for the owner's look before the merge |
+| UI cleanup and clock dial | `superpowers/specs/2026-12-23-ui-cleanup-design.md` | Done, owner approved 2026-12-23, merged to `main` (plan `superpowers/plans/2026-12-23-ui-cleanup.md`) |
+| Time panel and high-res Milky Way | `superpowers/specs/2026-12-23-time-panel-and-milky-way-design.md` | Done, owner approved 2026-12-23, merged to `main` (plan `superpowers/plans/2026-12-23-time-panel-and-milky-way.md`) |
 
 ## Documents
 | File | What it is |
