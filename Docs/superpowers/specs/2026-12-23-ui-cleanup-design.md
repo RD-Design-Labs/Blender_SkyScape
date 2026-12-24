@@ -1,6 +1,6 @@
 # SkyScape: UI cleanup, clock dial and frame-true time (design)
 
-Status: DRAFT for approval. Date: 2026-12-23. Amends sections 5.3, 5.7 and 5.9 of `2026-12-11-skyscape-design.md`.
+Status: APPROVED by the owner 2026-12-23. Amends sections 5.3, 5.7 and 5.9 of `2026-12-11-skyscape-design.md`.
 
 ## Intent
 
